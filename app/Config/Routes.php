@@ -72,6 +72,8 @@ $routes->group('api/v1', ['filter' => 'api_key'], static function (RouteCollecti
     // Statistics
     $routes->get('stats/objects', 'Api\V1\StatsController::objects');
     $routes->get('stats/objects/(:segment)', 'Api\V1\StatsController::objectDetail/$1');
+    $routes->get('stats/object', 'Api\V1\StatsController::objectByName');
+    $routes->get('stats/nights', 'Api\V1\StatsController::nights');
 
     // Catch-all: return JSON 404 for any unmatched route under /api/v1/
     $routes->add('(:any)', static function (): \CodeIgniter\HTTP\Response {

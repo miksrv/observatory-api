@@ -43,6 +43,7 @@ itself is never stored) and are managed on the API host with spark commands:
 
 ```bash
 php spark pipeline:create <name>     # register a pipeline, print its key (shown once)
+php spark pipeline:create <name> --reader   # a read-only client key (see Read-only clients)
 php spark pipeline:list              # names, online status, last seen, frames, queue
 php spark pipeline:rotate <name>     # new key, old one rejected at once; also un-revokes
 php spark pipeline:revoke <name>     # reject its key (frames stay assigned to it)
@@ -58,8 +59,20 @@ read after that. Missing, unknown or revoked key → **`401 Unauthorized`**:
 { "error": "Unauthorized", "details": {} }
 ```
 
-**Pipeline heartbeat.** After every successful (2xx) authenticated request, `ApiKeyFilter::after()`
-writes the current UTC timestamp into `settings.value` where `param = 'pipeline_last_seen_at'`
+**Read-only clients.** A key created with `pipeline:create <name> --reader` (`pipelines.role =
+reader`; the astronomy portal) may call only:
+
+- `GET /frames`, `GET /frames/{id}`
+- `GET /stats/objects`, `GET /stats/objects/{object}`, `GET /stats/object?name=`, `GET /stats/nights`
+
+Any other endpoint, or another method on these paths, → **`403 Forbidden`** `{"error": "Forbidden", "details": {}}`.
+A reader is not a pipeline: it owns no frames, claims no tasks, gets no `RESTART` on a settings
+save, is not shown in the web UI's pipeline lists, and does not write the legacy
+`pipeline_last_seen_at` heartbeat (its own `last_seen_at`/`last_ip` are kept; `pipeline:list`
+shows it with role `reader`).
+
+**Pipeline heartbeat.** After every successful (2xx) authenticated request from a pipeline (not a
+reader), `ApiKeyFilter::after()` writes the current UTC timestamp into `settings.value` where `param = 'pipeline_last_seen_at'`
 (an `internal`-type setting, invisible to `GET /settings` and any future UI). This lets the system
 determine whether the pipeline service is online without a dedicated health-check endpoint.
 
@@ -70,7 +83,7 @@ which drives:
 - **Heartbeat per pipeline** — every 2xx request updates that pipeline's `last_seen_at`/`last_ip`
   (and `version`, from `X-Pipeline-Version`),
   shown on the web UI's overview and sidebar (the legacy `pipeline_last_seen_at` setting is still
-  written).
+  written for pipelines; a reader updates only its own row).
 - **Frame ownership** — `POST /frames` records the caller as `frames.pipeline_id` (see below).
 - **Task routing** — a task's `pipeline_id` names the only pipeline allowed to claim it
   (`PATCH /tasks/{id}`); the worker polls `GET /tasks?claimable=1`. Tasks created through
@@ -96,6 +109,7 @@ All other errors use:
 |------|---------|
 | `400` | Missing/malformed required field or query parameter |
 | `401` | Invalid or missing API key |
+| `403` | A read-only (reader) key calling an endpoint outside its set |
 | `404` | Referenced resource (frame/source/object) not found |
 | `422` | Well-formed request that fails semantic validation (e.g. non-numeric field, all sources invalid) |
 | `500` | Unexpected server-side failure (DB insert failed, etc.) |
@@ -109,7 +123,7 @@ All other errors use:
 | Method | Path | Description |
 |--------|------|-------------|
 | `POST` | `/frames` | Register a new FITS frame |
-| `GET` | `/frames` | List frames, filtered by object and/or date range |
+| `GET` | `/frames` | List frames, filtered by object, date range, light frames; paged with `total` |
 | `GET` | `/frames/covering` | Frames covering a sky point |
 | `POST` | `/frames/covering/batch` | Batch version for multiple positions |
 | `GET` | `/frames/nearest-before` | Most recent frame of an object before a given time |
@@ -160,7 +174,9 @@ All other errors use:
 | Method | Path | Description |
 |--------|------|-------------|
 | `GET` | `/stats/objects` | List all observed objects with aggregated stats |
-| `GET` | `/stats/objects/{object}` | Detailed stats for one object, by filter |
+| `GET` | `/stats/objects/{object}` | Detailed stats for one object: by filter, nights, optics, last position |
+| `GET` | `/stats/object?name=` | The same, the name as a query parameter (any name) |
+| `GET` | `/stats/nights` | Observing nights: frames, exposure and objects per night |
 
 ---
 
@@ -168,15 +184,15 @@ All other errors use:
 
 ### POST /api/v1/frames
 
-Register a processed FITS frame. Returns a `frame_id` used by subsequent calls. If
-`observation.object` is present, also increments the corresponding `object_stats` row.
+Register a processed FITS frame. Returns a `frame_id` used by subsequent calls. Statistics
+(`GET /stats/*`) are aggregated from `frames` on request, so nothing else is updated.
 
 **Idempotent by `filename`:** if a frame with this exact `filename` was already registered, this
 call UPDATEs that existing row in place (as if freshly re-analyzed) and returns its
 existing `id` instead of creating a duplicate — `filename` carries a `UNIQUE` constraint. This is
 what makes a re-run ANALYZE task on an already-processed file (e.g. after improving the detection
-algorithm) update the frame's record rather than minting a second one; `object_stats` is only
-incremented on the genuinely-new-row path, never on an update. See `POST /frames/{id}/sources`
+algorithm) update the frame's record rather than minting a second one, and statistics still count
+it once. See `POST /frames/{id}/sources`
 below for how the sources side of the same re-analysis is reconciled.
 
 **Ownership:** the calling pipeline (identified by its API key) is stored as the frame's
@@ -586,23 +602,28 @@ List frames, oldest first by `obs_time`, optionally filtered by object and/or an
 This is the scope-resolution query behind a standalone task:
 turning `object=M51` into a concrete list of frame ids covers that object's **entire** observation
 history, not just frames from a particular pipeline run — e.g. re-running anomaly detection across
-frames taken a year apart, which the inline per-frame pipeline flow has no way to express.
+frames taken a year apart, which the inline per-frame pipeline flow has no way to express. The
+astronomy portal reads an object's observing log through it (`light=1&view=compact`).
 
 | Parameter | Type | Required | Description |
 |-----------|------|----------|-------------|
 | `object` | string | no | Exact match on `frames.object` |
 | `date_from` | ISO 8601 | no | `obs_time >=` this |
 | `date_to` | ISO 8601 | no | `obs_time <` this |
+| `light` | `1` | no | Light frames only: an object set and `frame_type` NULL, blank, `Light` or `Light Frame` (any case) — the rule `GET /stats/*` counts by |
+| `view` | `compact` | no | Each item only `id, filename, obs_time, object, filter, frame_type, exptime, gain, offset, sensor_temp` |
 | `limit` | int | no | Max rows (default 100, capped at 1000) |
 | `offset` | int | no | Pagination offset (default 0) |
 
-**Response `200 OK`** — ordered oldest-first by `obs_time`; each entry has the same full shape as
-`GET /frames/{id}` below:
+**Response `200 OK`** — ordered oldest-first by `obs_time` (then `id`); each entry has the same
+full shape as `GET /frames/{id}` below, or the compact one with `view=compact`. `total` is the
+number of frames matching the filters, regardless of `limit`/`offset` — page with `offset` until
+it is reached:
 ```json
-{ "data": [ { "id": "42", "filename": "...", "object": "M51", "obs_time": "...", "...": "..." } ] }
+{ "data": [ { "id": "42", "filename": "...", "object": "M51", "obs_time": "...", "...": "..." } ], "total": 1234 }
 ```
 
-**Errors:** `400` unparseable `date_from`/`date_to`
+**Errors:** `400` unparseable `date_from`/`date_to`, `view` other than `compact`
 
 ---
 
@@ -1361,50 +1382,90 @@ process re-fetches settings.
 
 ---
 
+### Statistics: common rules
+
+Aggregated from `frames` on every request (`App\Libraries\FrameStats`); there is no stats table.
+
+- **Light frames only:** `object` set (not blank) and `frame_type` NULL, blank, `Light` or
+  `Light Frame` (any case, spaces around ignored — Ekos writes `Light Frame` when normalisation is
+  off); `Dark`, `Flat`, `Bias` and anything else don't count. Every `quality_flag` counts. Deleting
+  a frame or re-registering it under another object or filter changes the numbers at once.
+- **One object per name, whatever the case:** `M51`, `m51` and `M51 ` (trailing space) are one
+  object — the database compares them so. Every answer names it after its stored spelling with the
+  most frames (a tie: the first in byte order), the same in the totals, the filters and the nights.
+- **Cost:** the all-objects list and the nights read every light frame on each call (the
+  `(object, obs_time)` index only helps the one-object queries) — fine at the archive's size;
+  frequent callers cache (the portal keeps answers for a day).
+- **Nights:** a frame belongs to the night named after the local evening it started on; the night
+  runs from local noon to the next local noon. `tz` (query, optional) is the local offset
+  `±HH:MM`, default `+00:00`; write `+` as `%2B` (a bare `+` arrives as a space, which is also
+  accepted). Malformed → `400`.
+- Times are UTC ISO 8601 (`2024-03-15T22:01:34Z`), nights `YYYY-MM-DD`, exposures seconds rounded
+  to 0.1, `filter` the stored string or `null` (none).
+
 ### GET /api/v1/stats/objects
 
-List all observed objects with aggregated statistics, summed across all filters.
+Every object with light frames: totals, nights and the per-filter breakdown.
 
 | Parameter | Description |
 |-----------|-------------|
 | `object` | Optional partial-match filter on object name |
+| `tz` | Local offset the nights are cut in, `±HH:MM` |
 
-**Response `200 OK`** — sorted by object name; `filters` sorted alphabetically with
-`"(unfiltered)"` always last:
+**Response `200 OK`** — sorted by object name; `filters` / `by_filter` alphabetical with the
+unfiltered entry (`"(unfiltered)"` / `null`) last:
 ```json
 {
   "data": [
     {
-      "object": "M51",
+      "object": "M_51",
       "total_frames": 150,
       "total_exposure_sec": 18000.0,
       "total_exposure_hours": 5.0,
-      "filters": ["L", "R", "G", "B", "Ha"],
+      "filters": ["L", "R", "(unfiltered)"],
+      "nights": 12,
       "first_obs_time": "2024-01-15T20:30:00Z",
-      "last_obs_time": "2024-03-15T22:01:34Z"
+      "last_obs_time": "2024-03-15T22:01:34Z",
+      "first_night": "2024-01-15",
+      "last_night": "2024-03-15",
+      "by_filter": [
+        { "filter": "L", "frame_count": 50, "total_exposure_sec": 6000.0 },
+        { "filter": null, "frame_count": 3, "total_exposure_sec": 90.0 }
+      ]
     }
   ]
 }
 ```
-Returns `{"data": []}` when no statistics exist. `total_exposure_hours` is rounded to 2 decimals.
+Returns `{"data": []}` when there are no light frames. `total_exposure_hours` is rounded to 2 decimals.
+
+**Errors:** `400` bad `tz`
 
 ---
 
 ### GET /api/v1/stats/objects/{object}
 
-Detailed statistics for one object, broken down by filter (`{object}` is URL-decoded).
+One object — any stored spelling of `{object}` (case and spaces around ignored): summary, per-filter
+breakdown and the optical train most of its frames share. `object` in the answer is the
+representative stored spelling, not the requested one. Query: `tz` as above.
 
-**Response `200 OK`** — `by_filter` sorted alphabetically by filter, with a null (unfiltered)
-filter last:
+The path segment is URL-decoded by the framework (twice — a literal `%` doesn't survive) and its URI
+rules refuse `/`, `+`, `(`, `)`, `,` in a path, so comet and minor-planet names (`C/2023 A3`,
+`Haumea_(2003_EL61)`) can't be asked this way: use `GET /stats/object?name=` below, which takes any
+name and answers the same.
+
+**Response `200 OK`:**
 ```json
 {
-  "object": "M51",
+  "object": "M_51",
   "summary": {
     "total_frames": 150,
     "total_exposure_sec": 18000.0,
     "total_exposure_hours": 5.0,
+    "nights": 12,
     "first_obs_time": "2024-01-15T20:30:00Z",
-    "last_obs_time": "2024-03-15T22:01:34Z"
+    "last_obs_time": "2024-03-15T22:01:34Z",
+    "first_night": "2024-01-15",
+    "last_night": "2024-03-15"
   },
   "by_filter": [
     {
@@ -1416,12 +1477,65 @@ filter last:
       "first_obs_time": "2024-01-15T20:30:00Z",
       "last_obs_time": "2024-03-15T22:01:34Z"
     }
+  ],
+  "optics": {
+    "focal_length_mm": 1000, "aperture_mm": 250, "width_px": 4656, "height_px": 3520,
+    "binning": 1, "scale_arcsec_px": 0.78, "pixel_size_um": 3.76, "frames": 140
+  },
+  "position": { "ra": 202.4696, "dec": 47.1952, "obs_time": "2024-03-15T22:01:34Z" }
+}
+```
+`avg_fwhm`/`avg_airmass` are rounded to 2 decimals. `optics` is the (`focal_length_mm`,
+`aperture_mm`, `width_px`, `height_px`, `binning_x`) group with the most light frames that have a
+focal length (a tie goes to the setup used last); `scale_arcsec_px` = average `fov_deg` × 3600 /
+the longer of `width_px`/`height_px`, `pixel_size_um` = scale × focal length / 206.265 (the binned
+pixel), both rounded to 2 decimals, `null` when not derivable. `optics` is `null` when no frame has
+a focal length.
+
+`position` is the centre of the object's latest light frame, degrees (J2000), with that frame's
+`obs_time` — where the telescope pointed last, the only position there is for a comet or a minor
+planet (the portal's `objects:archive-sync` creates an object from it when SIMBAD has none).
+
+**Errors:** `400` bad `tz`; `404` the object has no light frames
+
+---
+
+### GET /api/v1/stats/object
+
+`GET /api/v1/stats/object?name=<name>[&tz=±HH:MM]` — exactly `GET /stats/objects/{object}`, with
+the name as a query parameter (URL-encoded once, e.g. `name=C%2F2023%20A3`), so any name works.
+Same body, same `404`. The astronomy portal uses this form.
+
+**Errors:** `400` `name` missing or blank, bad `tz`; `404` the object has no light frames
+
+---
+
+### GET /api/v1/stats/nights
+
+Observing nights with light frames, newest first, with the objects shot (by name; each object named
+after its spelling with the most frames over the requested nights).
+
+| Parameter | Description |
+|-----------|-------------|
+| `from` | First night, `YYYY-MM-DD` (years 1000–9998), inclusive (optional) |
+| `to` | Last night, `YYYY-MM-DD` (years 1000–9998), inclusive (optional) |
+| `tz` | Local offset the nights are cut in, `±HH:MM` |
+
+**Response `200 OK`:**
+```json
+{
+  "data": [
+    {
+      "night": "2024-03-15",
+      "total_frames": 40,
+      "total_exposure_sec": 4800.0,
+      "objects": [ { "object": "M_51", "frame_count": 30, "total_exposure_sec": 3600.0 } ]
+    }
   ]
 }
 ```
-`avg_fwhm`/`avg_airmass` are rounded to 2 decimals.
 
-**Errors:** `404` object not found in statistics
+**Errors:** `400` bad `tz`, `from` or `to`
 
 ---
 

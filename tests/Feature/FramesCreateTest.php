@@ -45,7 +45,6 @@ final class FramesCreateTest extends DatabaseTestCase
         $db->query('DELETE FROM frame_sources');
         $db->query('DELETE FROM source_observations');
         $db->query('DELETE FROM sources');
-        $db->query('DELETE FROM object_stats');
         $db->query('DELETE FROM frames');
     }
 
@@ -311,10 +310,10 @@ final class FramesCreateTest extends DatabaseTestCase
     }
 
     /**
-     * Re-analyzing an already-registered frame must not double-count it in
-     * object_stats — only a genuinely new frame increments frame_count.
+     * Re-analyzing an already-registered frame must not double-count it in the statistics — the
+     * frame is updated in place, so GET /stats/objects/{object} still counts one.
      */
-    public function testResubmittingSameFilenameDoesNotDoubleCountObjectStats(): void
+    public function testResubmittingSameFilenameCountsTheFrameOnceInStats(): void
     {
         $this->withHeaders($this->authHeaders())
             ->withBodyFormat('json')
@@ -326,10 +325,10 @@ final class FramesCreateTest extends DatabaseTestCase
             ->post(self::ENDPOINT, $this->validPayload())
             ->assertStatus(200);
 
-        $db  = \Config\Database::connect();
-        $row = $db->table('object_stats')->where('object', 'M51')->get()->getRowArray();
-        $this->assertNotNull($row);
-        $this->assertSame(1, (int) $row['frame_count'], 'A re-analysis of the same file must not increment frame_count again.');
+        $result = $this->withHeaders($this->authHeaders())->get('/api/v1/stats/objects/M51');
+        $result->assertStatus(200);
+        $json = json_decode($result->getJSON(), true);
+        $this->assertSame(1, $json['summary']['total_frames'], 'A re-analysis of the same file must not count it twice.');
     }
 
     // -------------------------------------------------------------------------

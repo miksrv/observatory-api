@@ -28,6 +28,6 @@ class PipelineRotate extends PipelineCommand
 
         $key = (new PipelineModel())->rotateKey($pipeline['id']);
         CLI::write("New key issued for '{$pipeline['name']}'; the previous key no longer works.", 'green');
-        $this->printKey($pipeline['name'], $key);
+        $this->printKey($pipeline['name'], $key, PipelineModel::isReader($pipeline));
     }
 }

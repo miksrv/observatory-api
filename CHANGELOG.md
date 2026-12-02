@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.7.0
+
+### Minor Changes
+
+- API keys: read-only clients — `php spark pipeline:create <name> --reader` issues a key that may only call `GET /frames`, `GET /frames/{id}` and `GET /stats/*` (anything else is `403 Forbidden`); a reader owns no frames, claims no tasks, gets no `RESTART`, is hidden from the web UI's pipeline lists and doesn't write the legacy `pipeline_last_seen_at`. `pipeline:list` shows a Role column. Made for the astronomy portal (requires it to be configured with such a key: astronomy-portal 4.19.0)
+- Statistics: aggregated from `frames` on every request instead of the `object_stats` table, which was only ever incremented and drifted when frames were deleted or re-registered under another object or filter; only light frames count (an object, `frame_type` NULL, blank, `Light` or `Light Frame`, any case) — calibration frames that carried an object name no longer inflate the numbers; spellings differing by case or trailing spaces (`M51`, `m51 `) are one object, named after its most-used spelling. `php spark recalculate:object-stats` is gone
+- Statistics: `GET /stats/objects` adds `nights`, `first_night`, `last_night` and `by_filter` per object; `GET /stats/objects/{object}` adds nights to `summary`, `optics` (the optical train most frames share: focal length, aperture, size, binning, plate scale and pixel size from the solved field) and `position` (the centre of the latest light frame); new `GET /stats/nights?from=&to=` — frames, exposure and objects per observing night; new `GET /stats/object?name=` — the object detail for any name (comets like `C/2023 A3` can't go in a path), the form the portal uses; the path form no longer URL-decodes the name a second time. Nights are cut at the local noon of the new `tz` parameter (`±HH:MM`)
+- Frames: `GET /frames` takes `light=1` (light frames only) and `view=compact` (only what an observing log needs) and returns `total`, the number of matching frames, for paging
+- Migration `ReaderKeysAndStatsFromFrames` (adds `pipelines.role` and the `frames (object, obs_time)` index, drops `object_stats`; can be re-run after a partial failure): run `php spark migrate` after the deploy — until then `/stats/*` works but the reader role does not exist yet, so the portal's key can't be issued; deploy and migrate this release before astronomy-portal 4.19.0. Rolling it back revokes every reader key (without the role it would pass as a pipeline key); issue the portal a new one after migrating again
+
 ## 1.6.1
 
 ### Patch Changes

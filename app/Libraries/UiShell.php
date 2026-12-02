@@ -72,11 +72,7 @@ class UiShell
     private static function status(): array
     {
         try {
-            $pipelines = (new PipelineModel())
-                ->select('name, last_seen_at')
-                ->where('revoked_at', null)
-                ->orderBy('name', 'ASC')
-                ->findAll();
+            $pipelines = (new PipelineModel())->pipelines(false);
         } catch (\Throwable) {
             $pipelines = []; // migrations not run yet
         }

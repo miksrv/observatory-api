@@ -15,8 +15,9 @@ elsewhere, this file only points there rather than repeating it, so there's one 
 
 A REST API server built with **CodeIgniter 4 / PHP**, the central persistence layer for the
 Observatory FITS Analysis Pipeline system. It owns the **MariaDB** schema; `observatory-pipeline`
-(Python, runs on the observatory server) is its only current client and has **no direct DB
-access** — everything goes through this API, authenticated via an `X-API-Key` header. See
+(Python, runs on the observatory server) is its only writing client and has **no direct DB
+access** — everything goes through this API, authenticated via an `X-API-Key` header; the
+astronomy portal reads frames and statistics with a read-only key. See
 README.md's Architecture section for the full picture.
 
 ---
@@ -124,7 +125,7 @@ README.md's Architecture section for the full picture.
   `getAll()` returns everything including internal rows.
 - **Pipeline heartbeat** (`pipeline_last_seen_at`, and per pipeline the `pipelines` row) is updated
   in `ApiKeyFilter::after()` on every successful (2xx) authenticated API request — not in any
-  controller. This is a cross-cutting concern handled entirely in the filter layer; adding a new
+  controller. A reader key updates only its own row, never `pipeline_last_seen_at`. This is a cross-cutting concern handled entirely in the filter layer; adding a new
   controller or endpoint requires no extra work for the heartbeat to keep working.
 - **Several pipelines share one database** (one per observatory server; each holds its own FITS
   files). Each has its own API key (`pipelines.key_hash`, SHA-256; issued by
@@ -139,6 +140,24 @@ README.md's Architecture section for the full picture.
   `SourceObservationModel::getChartPipelineForSources()`), `RESTART` → `TaskModel::queueRestart()`
   per known pipeline. `POST /frames` refuses (`409`) to let one pipeline overwrite another's
   `filename`. Feature tests: `DatabaseTestCase` registers phpunit's `app.apiKey` as `default`.
+- **Read-only clients are `pipelines` rows with `role = reader`** (`pipeline:create <name>
+  --reader`; the astronomy portal). `ApiKeyFilter::READER_ROUTES` is the whole list of what they may
+  call (`GET /frames`, `GET /frames/{id}`, `GET /stats/*`), everything else is 403 — a new read
+  endpoint meant for them must be added there. They are not pipelines: `PipelineModel::pipelines()`,
+  `getActiveNames()`, `getAllNames()` and `getOverview()` leave them out (the UI lists, the RESTART
+  fan-out), and they don't write the legacy `pipeline_last_seen_at`. The role is filtered in PHP via
+  `PipelineModel::isReader()`, not in SQL, so the UI survives the window between an upload and the
+  hand-run migration.
+- **Statistics have no table.** `GET /stats/*` aggregates `frames` on every request
+  (`App\Libraries\FrameStats`): light frames only (`FrameStats::LIGHT_CONDITION` — an object, and
+  `frame_type` NULL, blank, `Light` or `Light Frame`, any case), nights cut at the local noon of the
+  `tz` parameter. Spellings that differ by case or trailing spaces are one object (the collation
+  says so): every query groups by `BINARY object` and PHP folds them with `FrameStats::objectKey()`,
+  naming the entry after the spelling with the most frames — keep that when adding a query.
+  `GET /stats/object?name=` exists because the framework decodes a path twice and refuses `/ + ( ) ,`
+  in it. The old
+  incrementally kept `object_stats` was dropped in 1.7.0 because deletes and re-registrations left
+  it wrong — don't reintroduce a counter table; the portal caches the answers on its side.
 - **The web UI (`/ui`, `App\Controllers\Web\*`) is signed in to with ONE account from `.env`**
   (`ui.username`/`ui.password`, `Config\Ui`; the password may be a `password_hash()`, made with
   `php spark ui:password`) — not with pipeline API keys, and there is no users table. The `ui`

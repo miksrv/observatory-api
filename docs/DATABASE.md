@@ -34,15 +34,15 @@ CLI commands, see [`../README.md`](../README.md).
                           │ source_id (FK)  │
                           └─────────────────┘
 
-┌─────────────────┐       ┌─────────────────┐       ┌──────────────────┐
-│    anomalies    │       │  object_stats   │       │  source_charts   │
-├─────────────────┤       ├─────────────────┤       ├──────────────────┤
-│ frame_id (FK)   │       │ object          │       │ source_id (null) │──► sources (unique, cascade)
-│ source_id (FK)  │       │ filter          │       │ task_item_id     │──► task_items (unique, no FK)
-│ anomaly_type    │       │ frame_count     │       │ style            │
-│ ra, dec         │       │ total_exposure  │       │ frame_count      │
-│ is_alert        │       │ avg_fwhm        │       │ updated_at       │
-└─────────────────┘       └─────────────────┘       └──────────────────┘
+┌─────────────────┐       ┌──────────────────┐
+│    anomalies    │       │  source_charts   │
+├─────────────────┤       ├──────────────────┤
+│ frame_id (FK)   │       │ source_id (null) │──► sources (unique, cascade)
+│ source_id (FK)  │       │ task_item_id     │──► task_items (unique, no FK)
+│ anomaly_type    │       │ style            │
+│ ra, dec         │       │ frame_count      │
+│ is_alert        │       │ updated_at       │
+└─────────────────┘       └──────────────────┘
 
 ┌─────────────────────┐       ┌──────────────────────┐
 │        tasks        │       │      task_items      │
@@ -86,8 +86,11 @@ CLI commands, see [`../README.md`](../README.md).
   notes); the image bytes live on disk at
   `writable/uploads/charts/{source_id}_{style}.{png|gif}` or
   `writable/uploads/charts/{task_item_id}.png`, not in this table.
-- **object_stats** = pre-aggregated statistics per object+filter, updated incrementally whenever
-  a frame is registered (`POST /frames`).
+- **Statistics** (`GET /stats/*`) have no table of their own: they are aggregated from `frames` on
+  every request (`App\Libraries\FrameStats`, light frames only). The `(object, obs_time)` index
+  serves the one-object queries; the all-objects list and the nights read every light frame — fine
+  at the archive's size, with the portal caching the answers for a day. The `object_stats` table that used to hold them (only ever incremented, so a deleted or
+  re-registered frame left it wrong) was dropped in 1.7.0.
 - One **task** = one stage's unit of work for observatory-pipeline's granular job queue (`ANALYZE`
   / `DETECT_ANOMALIES` / `GENERATE_CHARTS`), submitted with an explicit, itemized scope rather
   than run inline per frame. `RESTART` is a signal task with no items — it tells the worker to
@@ -136,7 +139,7 @@ CLI commands, see [`../README.md`](../README.md).
 | `subtraction_reference_count` | SMALLINT UNSIGNED NULL | |
 | `created_at` | DATETIME | |
 
-**Indexes:** `(ra_center, dec_center)`, `obs_time`, `filename`, `pipeline_id`, `processing_status`
+**Indexes:** `(ra_center, dec_center)`, `obs_time`, `filename`, `pipeline_id`, `processing_status`, `(object, obs_time)` (`idx_frames_object_obs_time`: one object's frames and statistics)
 
 ### `sources` (Source Catalog)
 
@@ -226,24 +229,6 @@ reviewed.
 
 **Indexes:** `(frame_id, source_id, anomaly_type)` (unique, `uq_anomaly_reviews_key`), `source_id`
 
-### `object_stats` (Pre-aggregated Statistics)
-
-| Column | Type | Notes |
-|--------|------|-------|
-| `id` | CHAR(24) PK | |
-| `object` | VARCHAR(100) NOT NULL | |
-| `filter` | VARCHAR(50) NULL | NULL for unfiltered |
-| `frame_count` | INT DEFAULT 0 | |
-| `total_exposure_sec` | FLOAT DEFAULT 0 | |
-| `first_obs_time`, `last_obs_time` | DATETIME NULL | |
-| `avg_fwhm`, `avg_airmass` | FLOAT NULL | Running average, updated incrementally |
-| `created_at`, `updated_at` | DATETIME | |
-
-**Indexes:** `object`, `filter`, `(object, filter)` (not a hard UNIQUE — see migration comment;
-uniqueness for the increment is enforced in `ObjectStatsModel` via an advisory lock instead)
-
-Run `php spark recalculate:object-stats` to rebuild this table from scratch.
-
 ### `source_charts`
 
 One row per chart — either a per-source finder/discovery chart (`source_id` set) or a
@@ -314,7 +299,7 @@ parent already disambiguates it.
 ### `pipelines` (API Clients)
 
 One row per observatory-pipeline instance (one per observatory server) — its API key and
-heartbeat. Rows are managed with `php spark pipeline:create|list|rotate|revoke|rename`;
+heartbeat — or per read-only client (`role = reader`, e.g. the astronomy portal). Rows are managed with `php spark pipeline:create|list|rotate|revoke|rename`;
 `ApiKeyFilter` authenticates every `/api/v1` request against `key_hash` and refreshes
 `last_seen_at`/`last_ip` after each successful one. Feeds the web UI's per-pipeline status
 (online < 5 min, stale < 30 min, offline otherwise) and the per-pipeline `RESTART` fan-out on a
@@ -324,6 +309,7 @@ settings save. The migration registers the pre-existing `.env` `app.apiKey` as `
 |--------|------|-------|
 | `id` | CHAR(24) PK | Generated; what `frames`/`tasks` reference, so renaming or rotating the key keeps ownership |
 | `name` | VARCHAR(64) NOT NULL UNIQUE | Display name (`A-Z a-z 0-9 . _ -`) |
+| `role` | ENUM('pipeline','reader') NOT NULL DEFAULT 'pipeline' | `reader` = a read-only client (`pipeline:create <name> --reader`): `ApiKeyFilter` lets it call only `GET /frames`, `GET /frames/{id}` and `GET /stats/*` (403 otherwise, other methods included); it owns no frames, claims no tasks, gets no `RESTART` and is left out of the web UI's pipeline lists. Its own `last_seen_at`/`last_ip` are kept, the legacy `pipeline_last_seen_at` setting is not touched |
 | `key_hash` | CHAR(64) NOT NULL UNIQUE | SHA-256 of the API key; the key itself is never stored |
 | `last_seen_at` | DATETIME NULL | UTC, last successful request |
 | `last_ip` | VARCHAR(45) NULL | Address of the last request |

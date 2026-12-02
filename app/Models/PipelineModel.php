@@ -11,6 +11,11 @@ use CodeIgniter\Database\Exceptions\DatabaseException;
  * Each pipeline has its own API key; only its SHA-256 is stored (`key_hash`), so the key is shown
  * exactly once, by `php spark pipeline:create` / `pipeline:rotate`. A pipeline is revoked, never
  * deleted: frames and tasks keep pointing at it.
+ *
+ * `role = reader` marks a read-only client (the astronomy portal), not a pipeline: ApiKeyFilter
+ * limits it to reading frames and statistics, and the lists the web UI and the RESTART fan-out use
+ * (getActiveNames(), getAllNames(), getOverview(), pipelines()) leave it out. Rows are filtered in PHP,
+ * not in SQL, so the UI keeps working on a host where the 1.7.0 migration has not been run yet.
  */
 class PipelineModel extends BaseModel
 {
@@ -20,7 +25,10 @@ class PipelineModel extends BaseModel
     // created_at is handled by the DB DEFAULT — no CI timestamp management needed.
     protected $useTimestamps = false;
 
-    protected $allowedFields = ['id', 'name', 'key_hash', 'last_seen_at', 'last_ip', 'version', 'catalog_status', 'catalog_checked_at', 'catalog_waiting', 'revoked_at'];
+    protected $allowedFields = ['id', 'name', 'role', 'key_hash', 'last_seen_at', 'last_ip', 'version', 'catalog_status', 'catalog_checked_at', 'catalog_waiting', 'revoked_at'];
+
+    public const ROLE_PIPELINE = 'pipeline';
+    public const ROLE_READER   = 'reader';
 
     /**
      * Seen within this many seconds = online. The worker polls at least once a minute when idle
@@ -65,10 +73,14 @@ class PipelineModel extends BaseModel
      *
      * @return array{pipeline: array, key: string}
      */
-    public function createWithKey(string $name): array
+    public function createWithKey(string $name, string $role = self::ROLE_PIPELINE): array
     {
-        $key = PipelineIdentity::generateKey();
-        $id  = $this->insert(['name' => $name, 'key_hash' => PipelineIdentity::hashKey($key)], true);
+        $key  = PipelineIdentity::generateKey();
+        $row  = ['name' => $name, 'key_hash' => PipelineIdentity::hashKey($key)];
+        if ($role !== self::ROLE_PIPELINE) {
+            $row['role'] = $role;
+        }
+        $id = $this->insert($row, true);
 
         if ($id === false) {
             throw new \RuntimeException('Failed to create pipeline: ' . implode(', ', $this->errors()));
@@ -220,18 +232,37 @@ class PipelineModel extends BaseModel
         return time() - strtotime($checkedAt . ' UTC') >= self::CATALOG_STALE_SEC;
     }
 
+    /** True for a read-only client's row (`role = reader`); a row without the column is a pipeline. */
+    public static function isReader(array $row): bool
+    {
+        return ($row['role'] ?? self::ROLE_PIPELINE) === self::ROLE_READER;
+    }
+
+    /**
+     * Every pipeline row (readers left out), by name; revoked ones only when `$withRevoked`.
+     *
+     * @return list<array<string, mixed>>
+     */
+    public function pipelines(bool $withRevoked = true): array
+    {
+        $builder = $this->orderBy('name', 'ASC');
+        if (! $withRevoked) {
+            $builder->where('revoked_at', null);
+        }
+
+        return array_values(array_filter($builder->findAll(), static fn (array $row) => ! self::isReader($row)));
+    }
+
     /** @return array<string, string> id => name of every active (not revoked) pipeline, by name. */
     public function getActiveNames(): array
     {
-        $rows = $this->select('id, name')->where('revoked_at', null)->orderBy('name', 'ASC')->findAll();
-
-        return array_column($rows, 'name', 'id');
+        return array_column($this->pipelines(false), 'name', 'id');
     }
 
     /** @return array<string, string> id => name of every pipeline, revoked ones included. */
     public function getAllNames(): array
     {
-        return array_column($this->select('id, name')->orderBy('name', 'ASC')->findAll(), 'name', 'id');
+        return array_column($this->pipelines(), 'name', 'id');
     }
 
     /**
@@ -254,13 +285,18 @@ class PipelineModel extends BaseModel
 
     /**
      * Every pipeline with what the dashboard shows about it: heartbeat status, the task it is
-     * running right now, how much is queued for it alone, and how many frames it holds.
+     * running right now, how much is queued for it alone, and how many frames it holds. Readers
+     * only with `$withReaders` (`pipeline:list`): they hold no frames and claim no tasks.
      *
      * @return list<array<string, mixed>>
      */
-    public function getOverview(): array
+    public function getOverview(bool $withReaders = false): array
     {
         $pipelines = $this->orderBy('revoked_at IS NULL', 'DESC', false)->orderBy('name', 'ASC')->findAll();
+
+        if (! $withReaders) {
+            $pipelines = array_values(array_filter($pipelines, static fn (array $row) => ! self::isReader($row)));
+        }
 
         if ($pipelines === []) {
             return [];
@@ -299,6 +335,7 @@ class PipelineModel extends BaseModel
 
         foreach ($pipelines as &$pipeline) {
             $id                       = $pipeline['id'];
+            $pipeline['role']         = $pipeline['role'] ?? self::ROLE_PIPELINE;
             $pipeline['status']       = $pipeline['revoked_at'] !== null
                 ? 'revoked'
                 : self::statusFor($pipeline['last_seen_at']);
