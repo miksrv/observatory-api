@@ -22,9 +22,9 @@ Built with **CodeIgniter 4 / PHP**, database — **MariaDB**.
                                        └──────────────────────────┘
 ```
 
-- The pipeline (`observatory-pipeline`) is the sole API client and has no direct database access
+- The pipeline (`observatory-pipeline`) is the only client that writes, and has no direct database access
 - The API owns the MariaDB schema and manages all data
-- An Observatory Website (planned) will read data through this same API
+- The astronomy portal reads frames and statistics through this same API with a read-only key (see Authentication)
 
 ---
 
@@ -204,6 +204,17 @@ In Docker, prefix with `docker compose exec <api-service>`. The web UI's overvie
 every pipeline with its online status, current task and queue. See
 [`docs/API.md`](docs/API.md) → Authentication.
 
+**Read-only clients.** A website that only shows the archive (the astronomy portal) gets a reader
+key instead — it may read frames and statistics (`GET /frames`, `GET /frames/{id}`,
+`GET /stats/*`), anything else is `403`, and it is not shown or treated as a pipeline:
+
+```bash
+php spark pipeline:create astronomy-portal --reader   # prints the key once → the portal's observatoryApi.key
+```
+
+`pipeline:list` shows it with role `reader`; `pipeline:rotate` / `pipeline:revoke` work as for a
+pipeline. Keep the key on the client's server: never send it to a browser.
+
 ---
 
 ## Endpoints
@@ -219,6 +230,8 @@ Base URL: `/api/v1`
 | `POST` | `/frames/{id}/anomalies` | Save anomalies for a frame |
 | `GET` | `/frames/covering` | Frames covering a sky point |
 | `POST` | `/frames/covering/batch` | Batch version for multiple positions |
+| `GET` | `/frames` | List frames (object, dates, `light=1`, `view=compact`, paged with `total`) |
+| `GET` | `/frames/{id}` | A single frame's full record |
 
 ### Sources
 
@@ -243,8 +256,13 @@ Base URL: `/api/v1`
 
 | Method | Path | Description |
 |--------|------|-------------|
-| `GET` | `/stats/objects` | List all objects with statistics |
-| `GET` | `/stats/objects/{object}` | Detailed statistics for an object |
+| `GET` | `/stats/objects` | Every object: frames, exposure, nights, per filter |
+| `GET` | `/stats/objects/{object}` | One object: by filter, nights, optical train |
+| `GET` | `/stats/object?name=` | The same, for any name (`C/2023 A3`) |
+| `GET` | `/stats/nights` | Observing nights: frames, exposure and objects per night |
+
+Statistics count light frames only and are aggregated from `frames` on request; nights are cut at
+the local noon of the `tz` parameter (`±HH:MM`).
 
 Full request/response reference (with examples) for every endpoint above, plus error codes and
 the anomaly-type table, lives in **[`docs/API.md`](docs/API.md)** — that file is the single
@@ -264,7 +282,6 @@ except `settings` which uses a plain auto-increment `INT` PK.
 | `source_observations` | Photometric measurements per epoch (light curves + per-epoch positions) |
 | `frame_sources` | Many-to-many link between frames and sources |
 | `anomalies` | Classified anomalies per frame |
-| `object_stats` | Pre-aggregated statistics per object/filter, updated on frame insert |
 | `source_charts` | Current finder-chart PNG metadata per source (image bytes live on disk) |
 | `settings` | Pipeline configuration parameters (key-value pairs, seeded with defaults) |
 
@@ -279,8 +296,8 @@ Full column-by-column reference, indexes, foreign keys, and the ER diagram live 
 # Apply database migrations
 php spark migrate
 
-# Rebuild object statistics from scratch
-php spark recalculate:object-stats
+# Register a pipeline / a read-only client (prints its key once)
+php spark pipeline:create <name> [--reader]
 
 # Hash a password for the web UI's ui.password
 php spark ui:password
@@ -313,6 +330,13 @@ vendor/bin/phpunit
 ```
 
 After adding a migration, run `php spark migrate -g tests` again so `db_test` keeps up.
+
+⚠ Check where it went: on a development setup (`CI_ENVIRONMENT = development` in `.env`)
+`migrate -g tests` was seen writing to the `default` database (`db`) — its `migrations` rows and
+the settings seed — and stopping on a duplicate key. If that happens, bring `db_test` up by
+copying the migrated working schema into it instead:
+`mysqldump --no-data db | mysql db_test` plus the `settings` and `migrations` rows
+(`mysqldump --no-create-info db settings migrations | mysql db_test`).
 
 ---
 
