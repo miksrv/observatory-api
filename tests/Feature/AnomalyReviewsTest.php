@@ -28,7 +28,7 @@ final class AnomalyReviewsTest extends DatabaseTestCase
         $this->signInToUi();
 
         $db = \Config\Database::connect();
-        foreach (['anomaly_reviews', 'source_charts', 'anomalies', 'frame_sources', 'source_observations', 'sources', 'object_stats', 'frames'] as $table) {
+        foreach (['anomaly_reviews', 'source_charts', 'anomalies', 'frame_sources', 'source_observations', 'sources', 'frames'] as $table) {
             $db->query("DELETE FROM {$table}");
         }
     }

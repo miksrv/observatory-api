@@ -26,7 +26,7 @@ final class UiFramesSelectionTest extends DatabaseTestCase
         parent::setUp();
         $this->signInToUi();
 
-        foreach (['task_items', 'tasks', 'anomalies', 'source_charts', 'frame_sources', 'source_observations', 'sources', 'object_stats', 'frames'] as $table) {
+        foreach (['task_items', 'tasks', 'anomalies', 'source_charts', 'frame_sources', 'source_observations', 'sources', 'frames'] as $table) {
             $this->db()->query("DELETE FROM {$table}");
         }
         $this->db()->query("DELETE FROM pipelines WHERE name <> 'default'");

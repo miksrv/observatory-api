@@ -4,12 +4,12 @@ namespace App\Controllers\Api\V1;
 
 use App\Controllers\BaseApiController;
 use App\Libraries\DbRetry;
+use App\Libraries\FrameStats;
 use App\Libraries\PipelineIdentity;
 use App\Libraries\SkyMath;
 use App\Models\AnomalyModel;
 use App\Models\FrameModel;
 use App\Models\FrameSourceModel;
-use App\Models\ObjectStatsModel;
 use App\Models\PipelineModel;
 use App\Models\SourceModel;
 use App\Models\SourceObservationModel;
@@ -256,23 +256,6 @@ class FramesController extends BaseApiController
 
                 return $this->respondError(500, 'Failed to update frame');
             }
-        }
-
-        // ----------------------------------------------------------------
-        // Update object statistics (if object is specified) — only for a
-        // genuinely new frame. Re-analyzing an already-registered file must
-        // not double-count it in object_stats.frame_count/total_exposure_sec.
-        // ----------------------------------------------------------------
-        if ($isNewFrame && !empty($data['object'])) {
-            $objectStatsModel = new ObjectStatsModel();
-            $objectStatsModel->incrementStats(
-                object:  $data['object'],
-                filter:  $data['filter'] ?? null,
-                exptime: $data['exptime'] ?? 0.0,
-                obsTime: $data['obs_time'],
-                fwhm:    $data['qc_fwhm_median'] ?? null,
-                airmass: $data['airmass'] ?? null
-            );
         }
 
         return $isNewFrame
@@ -1246,18 +1229,23 @@ class FramesController extends BaseApiController
     /**
      * GET /api/v1/frames
      *
-     * List frames, most recent first, optionally filtered by object and/or an obs_time range.
+     * List frames, oldest first, optionally filtered by object and/or an obs_time range.
      * This is the scope-resolution query a standalone DETECT_ANOMALIES/GENERATE_CHARTS task uses
      * to turn "object=M51" (or a date range) into a concrete list of frame ids — e.g. re-running
      * anomaly detection across an object's entire observation history, old and new frames alike,
-     * something the inline per-frame pipeline flow has no way to express at all.
+     * something the inline per-frame pipeline flow has no way to express at all. The astronomy
+     * portal reads an object's observing log through it too (`light=1&view=compact`).
      *
      * Query parameters (all optional):
      *   object      string    Exact match on `frames.object`
      *   date_from   ISO 8601  obs_time >= this
      *   date_to     ISO 8601  obs_time < this
+     *   light       1         Light frames only (FrameStats::LIGHT_CONDITION: an object, frame_type NULL/blank/Light/Light Frame)
+     *   view        compact   Only the fields an observing log needs (COMPACT_FIELDS)
      *   limit       int       Max rows (default 100, capped at 1000)
      *   offset      int       Pagination offset (default 0)
+     *
+     * `total` is the number of frames matching the filters, regardless of limit/offset.
      */
     public function index(): ResponseInterface
     {
@@ -1266,9 +1254,19 @@ class FramesController extends BaseApiController
         $object   = $this->request->getGet('object');
         $dateFrom = $this->request->getGet('date_from');
         $dateTo   = $this->request->getGet('date_to');
+        $light    = $this->request->getGet('light');
+        $view     = $this->request->getGet('view');
+
+        if ($view !== null && $view !== '' && $view !== 'compact') {
+            return $this->respondError(400, 'Invalid parameter: view must be compact', ['field' => 'view']);
+        }
 
         if ($object !== null && $object !== '') {
             $model = $model->where('object', $object);
+        }
+
+        if ($light === '1' || $light === 'true') {
+            $model = $model->where(FrameStats::LIGHT_CONDITION, null, false);
         }
 
         if ($dateFrom !== null && $dateFrom !== '') {
@@ -1291,10 +1289,40 @@ class FramesController extends BaseApiController
         $limit  = $limit > 0 ? min($limit, 1000) : 100;
         $offset = max(0, (int) ($this->request->getGet('offset') ?? 0));
 
+        // Count before reading the page: countAllResults(false) keeps the filters on the builder
+        $total = $model->countAllResults(false);
+
+        if ($view === 'compact') {
+            $model = $model->select(implode(', ', self::COMPACT_FIELDS));
+        }
+
         $frames = $model->orderBy('obs_time', 'ASC')
+            ->orderBy('id', 'ASC')
             ->findAll($limit, $offset);
 
-        return $this->respondOk(['data' => array_map([$this, 'formatFrame'], $frames)]);
+        $format = $view === 'compact' ? [$this, 'formatCompactFrame'] : [$this, 'formatFrame'];
+
+        return $this->respondOk(['data' => array_map($format, $frames), 'total' => $total]);
+    }
+
+    /** The columns of `GET /frames?view=compact`: what an observing log shows of a frame. */
+    private const COMPACT_FIELDS = ['id', 'filename', 'obs_time', 'object', 'filter', 'frame_type', 'exptime', 'gain', 'offset', 'sensor_temp'];
+
+    /** One frame of `GET /frames?view=compact`. */
+    private function formatCompactFrame(array $frame): array
+    {
+        return [
+            'id'          => (string) $frame['id'],
+            'filename'    => $frame['filename'],
+            'obs_time'    => gmdate('Y-m-d\TH:i:s\Z', strtotime($frame['obs_time'] . ' UTC')),
+            'object'      => $frame['object'],
+            'filter'      => $frame['filter'],
+            'frame_type'  => $frame['frame_type'],
+            'exptime'     => $frame['exptime'] !== null ? (float) $frame['exptime'] : null,
+            'gain'        => $frame['gain'] !== null ? (int) $frame['gain'] : null,
+            'offset'      => $frame['offset'] !== null ? (int) $frame['offset'] : null,
+            'sensor_temp' => $frame['sensor_temp'] !== null ? (float) $frame['sensor_temp'] : null,
+        ];
     }
 
     /**

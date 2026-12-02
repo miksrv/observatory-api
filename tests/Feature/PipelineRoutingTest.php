@@ -46,7 +46,6 @@ final class PipelineRoutingTest extends DatabaseTestCase
         $db->query('DELETE FROM frame_sources');
         $db->query('DELETE FROM source_observations');
         $db->query('DELETE FROM sources');
-        $db->query('DELETE FROM object_stats');
         $db->query('DELETE FROM frames');
         $db->query("DELETE FROM pipelines WHERE name <> 'default'");
 

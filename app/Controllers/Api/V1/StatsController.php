@@ -3,81 +3,128 @@
 namespace App\Controllers\Api\V1;
 
 use App\Controllers\BaseApiController;
-use App\Models\ObjectStatsModel;
+use App\Libraries\FrameStats;
 use CodeIgniter\HTTP\ResponseInterface;
 
 /**
- * Controller for object statistics endpoints.
+ * Observation statistics, aggregated from `frames` on every request (FrameStats): light frames
+ * only, observing nights cut at the local noon of the `tz` query parameter (`±HH:MM`, default UTC).
+ * Callers that need them often (the astronomy portal) cache the answers on their side.
  */
 class StatsController extends BaseApiController
 {
     /**
      * GET /api/v1/stats/objects
      *
-     * Get a list of all observed objects with their aggregated stats.
+     * Every observed object with its totals, nights and per-filter breakdown.
      *
      * Query parameters:
-     *   object — optional partial match filter on object name
+     *   object — optional partial match on the object name
+     *   tz     — `±HH:MM`, the local time the nights are cut in
      */
     public function objects(): ResponseInterface
     {
-        $objectFilter = $this->request->getGet('object');
-
-        $model   = new ObjectStatsModel();
-        $objects = $model->getAllObjectsSummary($objectFilter);
-
-        // Format dates to ISO 8601
-        foreach ($objects as &$obj) {
-            if ($obj['first_obs_time'] !== null) {
-                $obj['first_obs_time'] = gmdate('Y-m-d\TH:i:s\Z', strtotime($obj['first_obs_time']));
-            }
-            if ($obj['last_obs_time'] !== null) {
-                $obj['last_obs_time'] = gmdate('Y-m-d\TH:i:s\Z', strtotime($obj['last_obs_time']));
-            }
+        $stats = $this->stats();
+        if ($stats instanceof ResponseInterface) {
+            return $stats;
         }
-        unset($obj);
 
-        return $this->respondOk(['data' => $objects]);
+        $object = $this->request->getGet('object');
+
+        return $this->respondOk(['data' => $stats->objects(is_string($object) ? $object : null)]);
     }
 
     /**
      * GET /api/v1/stats/objects/{object}
      *
-     * Get detailed stats for a specific object, broken down by filter.
+     * One object: summary, per-filter breakdown and the optical train most frames share. The
+     * framework has already URL-decoded the segment (more than once, in fact — a `%` in a name
+     * doesn't survive), and its URI rules refuse `/`, `+`, `(`, `)`, `,` in a path (comets, minor
+     * planets): clients should use objectByName() instead.
      *
-     * @param string $object Object name (URL-encoded if contains special chars)
+     * @param string $object Object name
      */
     public function objectDetail(string $object): ResponseInterface
     {
-        // URL decode the object name
-        $object = urldecode($object);
+        return $this->detail($object);
+    }
 
-        $model  = new ObjectStatsModel();
-        $detail = $model->getObjectDetail($object);
+    /**
+     * GET /api/v1/stats/object?name=<name>
+     *
+     * The same as objectDetail(), with the name as a query parameter, so any name works
+     * (`C/2023 A3`, `Haumea_(2003_EL61)`).
+     */
+    public function objectByName(): ResponseInterface
+    {
+        $name = $this->request->getGet('name');
+
+        if (! is_string($name) || trim($name) === '') {
+            return $this->respondError(400, 'Missing required parameter: name', ['field' => 'name']);
+        }
+
+        return $this->detail($name);
+    }
+
+    /** The body (or 404) both object detail routes answer with. */
+    private function detail(string $object): ResponseInterface
+    {
+        $stats = $this->stats();
+        if ($stats instanceof ResponseInterface) {
+            return $stats;
+        }
+
+        $detail = $stats->object($object);
 
         if ($detail === null) {
             return $this->respondError(404, 'Object not found in statistics', ['object' => $object]);
         }
 
-        // Format dates to ISO 8601
-        if ($detail['summary']['first_obs_time'] !== null) {
-            $detail['summary']['first_obs_time'] = gmdate('Y-m-d\TH:i:s\Z', strtotime($detail['summary']['first_obs_time']));
-        }
-        if ($detail['summary']['last_obs_time'] !== null) {
-            $detail['summary']['last_obs_time'] = gmdate('Y-m-d\TH:i:s\Z', strtotime($detail['summary']['last_obs_time']));
-        }
-
-        foreach ($detail['by_filter'] as &$filterData) {
-            if ($filterData['first_obs_time'] !== null) {
-                $filterData['first_obs_time'] = gmdate('Y-m-d\TH:i:s\Z', strtotime($filterData['first_obs_time']));
-            }
-            if ($filterData['last_obs_time'] !== null) {
-                $filterData['last_obs_time'] = gmdate('Y-m-d\TH:i:s\Z', strtotime($filterData['last_obs_time']));
-            }
-        }
-        unset($filterData);
-
         return $this->respondOk($detail);
     }
-}
 
+    /**
+     * GET /api/v1/stats/nights
+     *
+     * Observing nights with light frames, newest first.
+     *
+     * Query parameters:
+     *   from, to — first / last night, `YYYY-MM-DD`, inclusive (optional)
+     *   tz       — `±HH:MM`, the local time the nights are cut in
+     */
+    public function nights(): ResponseInterface
+    {
+        $stats = $this->stats();
+        if ($stats instanceof ResponseInterface) {
+            return $stats;
+        }
+
+        $bounds = [];
+        foreach (['from', 'to'] as $param) {
+            $value = $this->request->getGet($param);
+            if ($value === null || $value === '') {
+                $bounds[$param] = null;
+                continue;
+            }
+            if (! is_string($value) || ! FrameStats::isNightDate($value)) {
+                return $this->respondError(400, "Invalid parameter: {$param} must be a date YYYY-MM-DD", ['field' => $param]);
+            }
+            $bounds[$param] = $value;
+        }
+
+        return $this->respondOk(['data' => $stats->nights($bounds['from'], $bounds['to'])]);
+    }
+
+    /** FrameStats for the request's `tz`, or a 400 response when it is malformed. */
+    private function stats(): FrameStats|ResponseInterface
+    {
+        $tz     = $this->request->getGet('tz');
+        $offset = FrameStats::parseTz(is_string($tz) ? $tz : null);
+
+        if ($offset === null || ($tz !== null && ! is_string($tz))) {
+            return $this->respondError(400, 'Invalid parameter: tz must be an offset ±HH:MM', ['field' => 'tz']);
+        }
+
+        return new FrameStats($offset);
+    }
+}
