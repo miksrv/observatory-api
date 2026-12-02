@@ -6,7 +6,7 @@ use App\Models\PipelineModel;
 use CodeIgniter\CLI\CLI;
 
 /**
- * List every registered pipeline with its heartbeat.
+ * List every registered pipeline — and read-only client — with its heartbeat.
  *
  * Usage: php spark pipeline:list
  */
@@ -20,8 +20,8 @@ class PipelineList extends PipelineCommand
     {
         $rows = [];
 
-        foreach ((new PipelineModel())->getOverview() as $p) {
-            $rows[] = [$p['name'], $p['status'], $p['last_seen_at'] ?? '—', $p['last_ip'] ?? '—', $p['version'] ?? '—', $p['frame_count'], $p['pending_own']];
+        foreach ((new PipelineModel())->getOverview(true) as $p) {
+            $rows[] = [$p['name'], $p['role'], $p['status'], $p['last_seen_at'] ?? '—', $p['last_ip'] ?? '—', $p['version'] ?? '—', $p['frame_count'], $p['pending_own']];
         }
 
         if ($rows === []) {
@@ -30,6 +30,6 @@ class PipelineList extends PipelineCommand
             return;
         }
 
-        CLI::table($rows, ['Name', 'Status', 'Last seen (UTC)', 'Last IP', 'Version', 'Frames', 'Queued']);
+        CLI::table($rows, ['Name', 'Role', 'Status', 'Last seen (UTC)', 'Last IP', 'Version', 'Frames', 'Queued']);
     }
 }

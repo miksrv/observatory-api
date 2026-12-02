@@ -36,12 +36,19 @@ abstract class PipelineCommand extends BaseCommand
     }
 
     /** Print a freshly issued key with the one-time warning. */
-    protected function printKey(string $name, string $key): void
+    protected function printKey(string $name, string $key, bool $reader = false): void
     {
         CLI::newLine();
         CLI::write("API key for '{$name}' (shown ONCE — only its hash is stored):", 'yellow');
         CLI::write($key, 'green');
         CLI::newLine();
+
+        if ($reader) {
+            CLI::write("Put it into the client's configuration (astronomy portal: observatoryApi.key in its .env).");
+
+            return;
+        }
+
         CLI::write("Put it into that server's observatory-pipeline .env as API_KEY=..., then:");
         CLI::write('  docker compose restart pipeline worker');
     }
