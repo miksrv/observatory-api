@@ -23,6 +23,9 @@ class SourceObservationModel extends BaseModel
     // created_at is handled by the DB DEFAULT — no CI timestamp management needed.
     protected $useTimestamps = false;
 
+    /** Positions per statement in boxCandidatesNear() — one bounding-box SELECT each. */
+    private const BOXES_PER_QUERY = 250;
+
     protected $allowedFields = [
         'id',
         'source_id',
@@ -113,6 +116,140 @@ class SourceObservationModel extends BaseModel
         // 0 for a duplicate whose values didn't change (the MySQLi driver's
         // foundRows option is off).
         return $this->db->affectedRows() === 1;
+    }
+
+    /**
+     * upsertForFrameSource() for many rows in multi-row statements, for
+     * POST /frames/{id}/sources. A multi-row upsert only reports a total of
+     * affected rows, so it can't tell which pairings were first appearances —
+     * the caller asks existingSourceIdsForFrame() first. Rows for the same
+     * pairing later in the list overwrite earlier ones (last writer wins, as
+     * with one call per row).
+     *
+     * @param list<array<string, mixed>> $rows Every row with the same columns, every column but `id`
+     */
+    public function upsertManyForFrameSource(array $rows): void
+    {
+        if ($rows === []) {
+            return;
+        }
+
+        $columns = array_keys($rows[0]);
+        $escaped = array_map(fn (string $c): string => $this->db->escapeIdentifiers($c), $columns);
+        $updates = [];
+
+        foreach ($escaped as $i => $column) {
+            if (! in_array($columns[$i], ['frame_id', 'source_id'], true)) {
+                $updates[] = "{$column} = VALUES({$column})";
+            }
+        }
+
+        $head = 'INSERT INTO ' . $this->db->protectIdentifiers($this->table, true)
+            . ' (id, ' . implode(', ', $escaped) . ') VALUES ';
+        $tail = ' ON DUPLICATE KEY UPDATE ' . implode(', ', $updates);
+
+        foreach (array_chunk($rows, SourceModel::BULK_CHUNK) as $chunk) {
+            $values = [];
+            foreach ($chunk as $row) {
+                $values[] = '(' . $this->db->escape($this->generateId()) . ', '
+                    . implode(', ', array_map(fn ($c) => $this->db->escape($row[$c]), $columns)) . ')';
+            }
+
+            $this->db->query($head . implode(', ', $values) . $tail);
+        }
+    }
+
+    /**
+     * Which of these sources already have an observation on this frame.
+     *
+     * @param string[] $sourceIds
+     *
+     * @return array<string, true> source_id => true
+     */
+    public function existingSourceIdsForFrame(string $frameId, array $sourceIds): array
+    {
+        $existing = [];
+
+        foreach (array_chunk(array_values(array_unique($sourceIds)), SourceModel::BULK_CHUNK) as $chunk) {
+            $rows = $this->db->table($this->table)->select('source_id')
+                ->where('frame_id', $frameId)->whereIn('source_id', $chunk)
+                ->get()->getResultArray();
+
+            foreach ($rows as $row) {
+                $existing[$row['source_id']] = true;
+            }
+        }
+
+        return $existing;
+    }
+
+    /**
+     * Every observation within `$radiusArcsec` of any of the given positions
+     * — the bounding boxes findNearestSourceId() queries one at a time
+     * (boundingBoxCandidates()), sent as one statement per BOXES_PER_QUERY
+     * positions. A UNION ALL of one SELECT per box rather than one SELECT
+     * with the boxes OR'd: MariaDB then range-scans idx_srcobs_coords once
+     * per box, whereas with an OR it tests every box against every index
+     * entry it reads (on 1.5 M observations of one field, 500 positions took
+     * 3.8 s OR'd against 0.06 s as a UNION). The boxes are not filtered to
+     * the exact radius here; the caller measures each row against its own
+     * position (SkyMath::haversineArcsec()).
+     *
+     * @param list<array{0: float, 1: float}> $positions [ra, dec] pairs
+     *
+     * @return list<array{frame_id: string, source_id: string, ra: float, dec: float}>
+     */
+    public function boxCandidatesNear(array $positions, float $radiusArcsec): array
+    {
+        $marginDeg = $radiusArcsec / 3600.0;
+        $table     = $this->db->protectIdentifiers($this->table, true);
+        $raCol     = $this->db->escapeIdentifiers('ra');
+        $decCol    = $this->db->escapeIdentifiers('dec');
+        $seen      = [];
+        $result    = [];
+
+        foreach (array_chunk($positions, self::BOXES_PER_QUERY) as $chunk) {
+            $selects = [];
+            foreach ($chunk as [$ra, $dec]) {
+                $raRanges = [];
+                foreach (SkyMath::raRanges($ra, SkyMath::raMargin($dec, $marginDeg)) as [$min, $max]) {
+                    $raRanges[] = "({$raCol} >= " . $this->db->escape((float) $min) . " AND {$raCol} <= " . $this->db->escape((float) $max) . ')';
+                }
+
+                $selects[] = "SELECT id, frame_id, source_id, {$raCol}, {$decCol} FROM {$table}"
+                    . ' WHERE (' . implode(' OR ', $raRanges) . ')'
+                    . " AND {$decCol} >= " . $this->db->escape($dec - $marginDeg)
+                    . " AND {$decCol} <= " . $this->db->escape($dec + $marginDeg);
+            }
+
+            foreach ($this->db->query(implode(' UNION ALL ', $selects))->getResultArray() as $row) {
+                if (isset($seen[$row['id']])) {
+                    continue; // inside more than one box
+                }
+                $seen[$row['id']] = true;
+                $result[]         = [
+                    'frame_id'  => $row['frame_id'],
+                    'source_id' => $row['source_id'],
+                    'ra'        => (float) $row['ra'],
+                    'dec'       => (float) $row['dec'],
+                ];
+            }
+        }
+
+        return $result;
+    }
+
+    /**
+     * Delete this frame's observations of these sources (the reconciliation
+     * of POST /frames/{id}/sources).
+     *
+     * @param string[] $sourceIds
+     */
+    public function deleteForFrame(string $frameId, array $sourceIds): void
+    {
+        foreach (array_chunk(array_values($sourceIds), SourceModel::BULK_CHUNK) as $chunk) {
+            $this->db->table($this->table)->where('frame_id', $frameId)->whereIn('source_id', $chunk)->delete();
+        }
     }
 
     /**

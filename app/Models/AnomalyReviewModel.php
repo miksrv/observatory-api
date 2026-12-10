@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use App\Libraries\ReviewLabels;
 use CodeIgniter\Database\BaseBuilder;
 
 /**
@@ -24,6 +25,7 @@ class AnomalyReviewModel extends BaseModel
         'frame_id',
         'source_id',
         'anomaly_type',
+        'label',
         'note',
         'created_at',
     ];
@@ -52,16 +54,23 @@ class AnomalyReviewModel extends BaseModel
     }
 
     /**
-     * Mark these anomalies reviewed with `note`. An anomaly already marked takes the new note,
-     * or keeps its own when none is given.
+     * Mark these anomalies reviewed with `label` (a ReviewLabels code: what the detection was)
+     * and an optional `note`. An anomaly already marked takes the new label, and the new note or
+     * keeps its own when none is given.
      * Anomalies without a source are skipped — there is nothing stable to key their review on.
      *
      * @param list<array{frame_id: string, source_id: ?string, anomaly_type: string}> $anomalies
      *
      * @return int how many anomalies were marked
+     *
+     * @throws \InvalidArgumentException for a label that is not a ReviewLabels code
      */
-    public function markReviewed(array $anomalies, ?string $note): int
+    public function markReviewed(array $anomalies, string $label, ?string $note = null): int
     {
+        if (! ReviewLabels::isValid($label)) {
+            throw new \InvalidArgumentException('Unknown review label: ' . $label);
+        }
+
         $note = $note !== null && trim($note) !== '' ? trim($note) : null;
         $now  = date('Y-m-d H:i:s');
         $rows = [];
@@ -71,7 +80,7 @@ class AnomalyReviewModel extends BaseModel
                 continue;
             }
             $key        = $a['frame_id'] . '|' . $a['source_id'] . '|' . $a['anomaly_type'];
-            $rows[$key] = [$this->generateId(), $a['frame_id'], $a['source_id'], $a['anomaly_type'], $note, $now];
+            $rows[$key] = [$this->generateId(), $a['frame_id'], $a['source_id'], $a['anomaly_type'], $label, $note, $now];
         }
 
         if ($rows === []) {
@@ -79,11 +88,12 @@ class AnomalyReviewModel extends BaseModel
         }
 
         foreach (array_chunk(array_values($rows), 200) as $chunk) {
-            $placeholders = implode(', ', array_fill(0, count($chunk), '(?, ?, ?, ?, ?, ?)'));
+            $placeholders = implode(', ', array_fill(0, count($chunk), '(?, ?, ?, ?, ?, ?, ?)'));
             $this->db->query(
-                'INSERT INTO anomaly_reviews (id, frame_id, source_id, anomaly_type, note, created_at) VALUES '
+                'INSERT INTO anomaly_reviews (id, frame_id, source_id, anomaly_type, label, note, created_at) VALUES '
                 . $placeholders
-                . ' ON DUPLICATE KEY UPDATE note = COALESCE(VALUES(note), note), created_at = VALUES(created_at)',
+                . ' ON DUPLICATE KEY UPDATE label = VALUES(label), note = COALESCE(VALUES(note), note),'
+                . ' created_at = VALUES(created_at)',
                 array_merge(...$chunk)
             );
         }

@@ -224,10 +224,11 @@ reviewed.
 | `frame_id` | CHAR(24) NOT NULL FK→frames.id, `ON DELETE CASCADE` | `frames.id` is kept across re-registration by filename |
 | `source_id` | CHAR(24) NOT NULL FK→sources.id, `ON DELETE CASCADE` | Resolved by catalog identity or position, so a re-ANALYZE keeps it |
 | `anomaly_type` | VARCHAR(32) NOT NULL | Equals `anomalies.anomaly_type`; not the ENUM, so a review outlives a renamed type |
-| `note` | TEXT NULL | What the operator saw |
+| `label` | VARCHAR(32) NULL | What the detection was: a code from `App\Libraries\ReviewLabels` (`hot_pixel`, `asteroid`, …), picked from a list; NULL for reviews made before labels (shown as «без метки»). Training classes for a real/bogus classifier, so the codes are append-only: never rename or remove one |
+| `note` | TEXT NULL | Optional comment beside the label |
 | `created_at` | DATETIME NULL | Last time the mark was set |
 
-**Indexes:** `(frame_id, source_id, anomaly_type)` (unique, `uq_anomaly_reviews_key`), `source_id`
+**Indexes:** `(frame_id, source_id, anomaly_type)` (unique, `uq_anomaly_reviews_key`), `source_id`, `label` (`idx_anomaly_reviews_label`)
 
 ### `source_charts`
 

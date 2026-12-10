@@ -51,6 +51,38 @@ class FrameSourceModel extends BaseModel
     }
 
     /**
+     * linkSourceToFrame() for many sources in multi-row statements.
+     *
+     * @param string[] $sourceIds
+     */
+    public function linkSourcesToFrame(string $frameId, array $sourceIds): void
+    {
+        $head  = 'INSERT INTO ' . $this->db->protectIdentifiers($this->table, true) . ' (id, frame_id, source_id) VALUES ';
+        $frame = $this->db->escape($frameId);
+
+        foreach (array_chunk(array_values(array_unique($sourceIds)), SourceModel::BULK_CHUNK) as $chunk) {
+            $values = [];
+            foreach ($chunk as $sourceId) {
+                $values[] = '(' . $this->db->escape($this->generateId()) . ", {$frame}, " . $this->db->escape($sourceId) . ')';
+            }
+
+            $this->db->query($head . implode(', ', $values) . ' ON DUPLICATE KEY UPDATE id = id');
+        }
+    }
+
+    /**
+     * Remove this frame's links to these sources.
+     *
+     * @param string[] $sourceIds
+     */
+    public function unlinkSourcesFromFrame(string $frameId, array $sourceIds): void
+    {
+        foreach (array_chunk(array_values($sourceIds), SourceModel::BULK_CHUNK) as $chunk) {
+            $this->db->table($this->table)->where('frame_id', $frameId)->whereIn('source_id', $chunk)->delete();
+        }
+    }
+
+    /**
      * Get all source IDs for a frame.
      *
      * @param string $frameId Frame ID

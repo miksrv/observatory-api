@@ -2,6 +2,7 @@
 
 namespace App\Controllers\Web;
 
+use App\Libraries\ReviewLabels;
 use App\Libraries\UiListQuery;
 use App\Models\AnomalyModel;
 use App\Models\AnomalyReviewModel;
@@ -34,9 +35,15 @@ class AnomaliesController extends BaseWebController
             'frame_id'     => trim((string) ($this->request->getGet('frame_id') ?? '')),
             'source_id'    => trim((string) ($this->request->getGet('source_id') ?? '')),
             'review'       => trim((string) ($this->request->getGet('review') ?? '')),
+            // A review label (ReviewLabels code), or `none` for reviews made without one; only
+            // on the reviewed tab.
+            'label'        => trim((string) ($this->request->getGet('label') ?? '')),
         ];
         if (! in_array($filters['review'], ['new', 'done', 'all'], true)) {
             $filters['review'] = 'new';
+        }
+        if ($filters['review'] !== 'done' || ($filters['label'] !== 'none' && ! ReviewLabels::isValid($filters['label']))) {
+            $filters['label'] = '';
         }
 
         // One row per source; an anomaly without a source is a group of its own (keyed by its id).
@@ -88,12 +95,13 @@ class AnomaliesController extends BaseWebController
         // their review state: the review tab picks which groups show, while a group's actions
         // (charts, delete, review) act on all of its anomalies. Each row says whether it is the
         // tab's own (`shown` below), which is what the group's count reports.
-        $anomalies = $keys === [] ? [] : $this->filtered((new AnomalyModel())->builder(), ['review' => 'all'] + $filters)
+        $anomalies = $keys === [] ? [] : $this->filtered((new AnomalyModel())->builder(), ['review' => 'all', 'label' => ''] + $filters)
             ->select(
                 'anomalies.*, frames.object AS object, frames.filename AS filename, '
                 . 'frames.obs_time AS obs_time, sources.catalog_name AS catalog_name, '
                 . 'sources.catalog_id AS catalog_id, anomaly_reviews.id AS review_id, '
-                . 'anomaly_reviews.note AS review_note, ' . $groupKey . ' AS group_key',
+                . 'anomaly_reviews.label AS review_label, anomaly_reviews.note AS review_note, '
+                . $groupKey . ' AS group_key',
                 false
             )
             // The key is an expression, which whereIn() can't quote as a column; the values are
@@ -144,14 +152,20 @@ class AnomaliesController extends BaseWebController
             $g['ids_by_type'][$a['anomaly_type']][] = $a['id'];
             $g['has_alert']     = $g['has_alert'] || (bool) $a['is_alert'];
             $isReviewed = $a['review_id'] !== null;
-            $isShown    = $filters['review'] === 'all' || ($filters['review'] === 'done') === $isReviewed;
+            $isShown    = ($filters['review'] === 'all' || ($filters['review'] === 'done') === $isReviewed)
+                && ($filters['label'] === '' || ($filters['label'] === 'none' ? $a['review_label'] === null : $a['review_label'] === $filters['label']));
             if ($isShown) {
                 $g['shown']++;
             }
             if ($isReviewed) {
                 $g['reviewed']++;
-                if ($a['review_note'] !== null && $a['review_note'] !== '') {
-                    $g['review_notes'][] = $a['review_note'];
+                // Label title, then the comment: «Горячий пиксель — в углу».
+                $review = implode(' — ', array_filter(
+                    [ReviewLabels::title($a['review_label']), $a['review_note']],
+                    static fn (?string $part): bool => $part !== null && $part !== '',
+                ));
+                if ($review !== '') {
+                    $g['review_notes'][] = $review;
                 }
             }
 
@@ -197,6 +211,7 @@ class AnomaliesController extends BaseWebController
         return $this->response->setBody(view('web/anomalies_index', [
             'groups'       => $groups,
             'anomalyTypes' => AnomalyModel::ALLOWED_TYPES,
+            'reviewLabels' => ReviewLabels::options(),
             'filters'      => $filters,
             'list'         => $list,
         ]));
@@ -235,6 +250,11 @@ class AnomaliesController extends BaseWebController
         }
         if ($filters['source_id'] !== '') {
             $builder->where('anomalies.source_id', $filters['source_id']);
+        }
+        if (($filters['label'] ?? '') === 'none') {
+            $builder->where('anomaly_reviews.label IS NULL', null, false);
+        } elseif (($filters['label'] ?? '') !== '') {
+            $builder->where('anomaly_reviews.label', $filters['label']);
         }
 
         return $builder;
@@ -388,7 +408,7 @@ class AnomaliesController extends BaseWebController
 
     /**
      * POST /ui/anomalies/review — mark the selected groups' anomalies "looked at, nothing
-     * interesting", with an optional note. They leave the default (unreviewed) list and the
+     * interesting", with a required label (ReviewLabels: what it was) and an optional note. They leave the default (unreviewed) list and the
      * dashboard's counts, and the mark survives DETECT_ANOMALIES re-runs (AnomalyReviewModel).
      */
     public function review(): ResponseInterface
@@ -398,8 +418,13 @@ class AnomaliesController extends BaseWebController
             return redirect()->back()->with('error', 'Выберите хотя бы одну группу аномалий.');
         }
 
+        $label = (string) ($this->request->getPost('label') ?? '');
+        if (! ReviewLabels::isValid($label)) {
+            return redirect()->back()->with('error', 'Выберите, что на кадре.');
+        }
+
         $note   = (string) ($this->request->getPost('note') ?? '');
-        $marked = (new AnomalyReviewModel())->markReviewed($anomalies, $note);
+        $marked = (new AnomalyReviewModel())->markReviewed($anomalies, $label, $note);
         $msg    = 'Отмечено проверенными: ' . $marked;
         $skipped = count($anomalies) - $marked;
         if ($skipped > 0) {

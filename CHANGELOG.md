@@ -1,5 +1,19 @@
 # Changelog
 
+## 1.8.0
+
+### Minor Changes
+
+- Reviews: marking an anomaly reviewed (/ui/anomalies, /ui/charts) now requires a label picked from a list of 39 («Горячий пиксель», «Астероид», «Остаток вычитания звезды», …) — the classes for a future real/bogus classifier; the text field stays as an optional comment. Both lists show the label, then the comment; the «Проверенные» tab filters by label (reviews made before this have none: «Без метки»). Migration `AddAnomalyReviewLabel` (`anomaly_reviews.label` + index): run `php spark migrate` after the deploy — until then marking anything reviewed fails
+
+### Patch Changes
+
+- Sources: `POST /frames/{id}/sources` saves a frame's sources set-wise, 500 per transaction, in a few statements each instead of four or five per source — a frame of 5 000–5 500 sources (about 20 000 statements) ran past the hosting's 30 s execution limit on every attempt; the same frame now takes under 100. Matching, counting, `source_ids` and the reconciliation are unchanged; the call also asks for a 120 s time limit where the hosting allows it
+- Sources: frames left with two sets of sources by those failed calls (the old set plus part of a new one, status still `OK`) are cleaned up by the next successful save of the frame — re-ANALYZE them once this release is deployed
+- Frames: retracting sources (re-analysis) and deleting a frame purge orphaned sources set-wise instead of one source at a time
+- Logs: a request whose URI has disallowed characters (`/.env`, `*.sql`, `$(pwd)` — vulnerability scanners) still gets `400` but is no longer logged as `CRITICAL`
+- Dependencies: CodeIgniter 4.7.6 → 4.7.7 (it pins laminas-escaper to 2.18, so that goes 2.19.0 → 2.18.0); dev: PHPUnit 13.4.7 → 13.5.2
+
 ## 1.7.0
 
 ### Minor Changes

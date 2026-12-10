@@ -2,6 +2,7 @@
 
 namespace App\Controllers\Web;
 
+use App\Libraries\ReviewLabels;
 use App\Libraries\UiListQuery;
 use App\Models\AnomalyModel;
 use App\Models\AnomalyReviewModel;
@@ -49,6 +50,14 @@ class ChartsController extends BaseWebController
         $openCount    = '(SELECT COUNT(*) FROM anomalies a LEFT JOIN anomaly_reviews r'
             . ' ON r.frame_id = a.frame_id AND r.source_id = a.source_id AND r.anomaly_type = a.anomaly_type'
             . ' WHERE a.source_id = source_charts.source_id AND r.id IS NULL)';
+        // The source's distinct reviews, "label<TAB>note" per line (reviewCaptions() renders them).
+        // Tabs and line breaks inside a note become spaces so they can't split a line or a
+        // field, and the session's GROUP_CONCAT limit (1024 bytes by default) is raised so a
+        // source with many long comments isn't cut off.
+        $reviews = "(SELECT GROUP_CONCAT(DISTINCT CONCAT(COALESCE(r.label, ''), '\\t',"
+            . " REPLACE(REPLACE(REPLACE(COALESCE(r.note, ''), '\\r', ' '), '\\n', ' '), '\\t', ' ')) SEPARATOR '\\n')"
+            . ' FROM anomaly_reviews r WHERE r.source_id = source_charts.source_id)';
+        db_connect()->query('SET SESSION group_concat_max_len = 1048576');
 
         $list = new UiListQuery(
             [
@@ -70,7 +79,8 @@ class ChartsController extends BaseWebController
                 'source_charts.*, sources.catalog_name, sources.catalog_id, sources.object_type, '
                 . 'task_items.task_id AS task_id, task_items.filename AS item_filename, '
                 . 'latest_obs.ra AS src_ra, latest_obs.dec AS src_dec, '
-                . $anomalyCount . ' AS anomaly_count, ' . $openCount . ' AS open_count',
+                . $anomalyCount . ' AS anomaly_count, ' . $openCount . ' AS open_count, '
+                . $reviews . ' AS reviews',
                 false
             )
             ->join('sources', 'sources.id = source_charts.source_id', 'left')
@@ -101,6 +111,10 @@ class ChartsController extends BaseWebController
 
         $list->paginate($model->countAllResults(false));
         $charts = $model->orderBy($list->orderBy(), '', false)->findAll($list->perPage, $list->offset());
+        foreach ($charts as &$chart) {
+            $chart['review_captions'] = self::reviewCaptions($chart['reviews'] ?? null);
+        }
+        unset($chart);
 
         return $this->response->setBody(view('web/charts_index', [
             'charts'         => $charts,
@@ -108,8 +122,31 @@ class ChartsController extends BaseWebController
             'filterSourceId' => $sourceId,
             'filterStyle'    => $style,
             'filterReview'   => $review,
+            'reviewLabels'   => ReviewLabels::options(),
             'list'           => $list,
         ]));
+    }
+
+    /**
+     * A source's reviews as shown on its card: the label's title, then the comment.
+     *
+     * @return list<string>
+     */
+    private static function reviewCaptions(?string $reviews): array
+    {
+        $captions = [];
+        foreach (explode("\n", (string) $reviews) as $line) {
+            if ($line === '') {
+                continue;
+            }
+            [$label, $note] = array_pad(explode("\t", $line, 2), 2, '');
+            $caption = implode(' — ', array_filter([ReviewLabels::title($label), $note], static fn ($p) => $p !== null && $p !== ''));
+            if ($caption !== '') {
+                $captions[] = $caption;
+            }
+        }
+
+        return array_values(array_unique($captions));
     }
 
     /**
@@ -205,7 +242,7 @@ class ChartsController extends BaseWebController
 
     /**
      * POST /ui/charts/review — mark every current anomaly of the checked sources (source_ids[])
-     * reviewed, with the note. A later anomaly of the same source — a new frame, a new type —
+     * reviewed, with the label (ReviewLabels, required) and the optional note. A later anomaly of the same source — a new frame, a new type —
      * comes in unreviewed.
      */
     public function review(): ResponseInterface
@@ -220,7 +257,12 @@ class ChartsController extends BaseWebController
             return redirect()->back()->with('error', 'У выбранных источников нет аномалий.');
         }
 
-        $marked = (new AnomalyReviewModel())->markReviewed($anomalies, (string) ($this->request->getPost('note') ?? ''));
+        $label = (string) ($this->request->getPost('label') ?? '');
+        if (! ReviewLabels::isValid($label)) {
+            return redirect()->back()->with('error', 'Выберите, что на кадре.');
+        }
+
+        $marked = (new AnomalyReviewModel())->markReviewed($anomalies, $label, (string) ($this->request->getPost('note') ?? ''));
 
         return redirect()->back()->with(
             'success',
