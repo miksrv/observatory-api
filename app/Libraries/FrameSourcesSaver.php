@@ -344,9 +344,18 @@ final class FrameSourcesSaver
             $alreadyHere[$sourceId] = true;
         }
 
-        $this->observations->upsertManyForFrameSource($observations);
+        // Written in source_id order, so concurrent calls take their row locks in the same order
+        // (fewer deadlocks). The sort is stable: repeats of one source keep their request order,
+        // so the last one's photometry still wins. source_ids in the response are not affected.
+        $byId = $observations;
+        usort($byId, static fn (array $a, array $b): int => strcmp($a['source_id'], $b['source_id']));
+        sort($bump, SORT_STRING);
+        $linkIds = array_values(array_unique($chunkSourceIds));
+        sort($linkIds, SORT_STRING);
+
+        $this->observations->upsertManyForFrameSource($byId);
         $this->sources->bumpObservationCount($bump, $this->obsTime);
-        $this->links->linkSourcesToFrame($this->frameId, $chunkSourceIds);
+        $this->links->linkSourcesToFrame($this->frameId, $linkIds);
     }
 
     /**
@@ -385,6 +394,9 @@ final class FrameSourcesSaver
             $rows[$identity]      = $this->newSourceRow($generated[$identity], $source);
         }
 
+        // In identity order, not request order: two pipelines inserting overlapping identities
+        // then take the unique-key locks in the same order instead of deadlocking.
+        ksort($rows, SORT_STRING);
         $this->sources->insertRows(array_values($rows), true);
 
         $created = [];

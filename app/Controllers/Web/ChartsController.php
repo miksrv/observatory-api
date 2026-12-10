@@ -51,8 +51,13 @@ class ChartsController extends BaseWebController
             . ' ON r.frame_id = a.frame_id AND r.source_id = a.source_id AND r.anomaly_type = a.anomaly_type'
             . ' WHERE a.source_id = source_charts.source_id AND r.id IS NULL)';
         // The source's distinct reviews, "label<TAB>note" per line (reviewCaptions() renders them).
-        $reviews = "(SELECT GROUP_CONCAT(DISTINCT CONCAT(COALESCE(r.label, ''), '\\t', COALESCE(r.note, '')) SEPARATOR '\\n')"
+        // Tabs and line breaks inside a note become spaces so they can't split a line or a
+        // field, and the session's GROUP_CONCAT limit (1024 bytes by default) is raised so a
+        // source with many long comments isn't cut off.
+        $reviews = "(SELECT GROUP_CONCAT(DISTINCT CONCAT(COALESCE(r.label, ''), '\\t',"
+            . " REPLACE(REPLACE(REPLACE(COALESCE(r.note, ''), '\\r', ' '), '\\n', ' '), '\\t', ' ')) SEPARATOR '\\n')"
             . ' FROM anomaly_reviews r WHERE r.source_id = source_charts.source_id)';
+        db_connect()->query('SET SESSION group_concat_max_len = 1048576');
 
         $list = new UiListQuery(
             [

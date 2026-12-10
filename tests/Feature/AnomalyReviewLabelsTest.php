@@ -153,6 +153,33 @@ final class AnomalyReviewLabelsTest extends DatabaseTestCase
         $this->assertStringContainsString('Горячий пиксель — в углу', $this->body('/ui/charts'));
     }
 
+    /**
+     * The gallery reads a source's reviews through GROUP_CONCAT: a comment with a line break or
+     * a tab stays one caption, and many long comments are not cut at the 1024-byte default.
+     */
+    public function testChartCaptionsSurviveLineBreaksAndLongComments(): void
+    {
+        [$source, $id] = $this->anomaly();
+        $this->post('/ui/anomalies/review', $this->uiForm([
+            'group_data' => [$this->groupData($source, $id)], 'label' => 'other', 'note' => "строка один\nстрока\tдва",
+        ]));
+        $long = [];
+        for ($k = 0; $k < 6; $k++) {
+            [$s, $i] = $this->anomaly();
+            $this->db()->table('anomalies')->where('id', $i)->update(['source_id' => $source]);
+            $long[$k] = 'комментарий ' . $k . ' ' . str_repeat('ж', 200);
+            $this->db()->table('anomaly_reviews')->insert([
+                'id' => uniqid('', true), 'frame_id' => $this->db()->table('anomalies')->where('id', $i)->get()->getRow()->frame_id,
+                'source_id' => $source, 'anomaly_type' => 'UNKNOWN', 'label' => 'noise', 'note' => $long[$k],
+            ]);
+        }
+        $this->db()->table('source_charts')->insert(['id' => uniqid('', true), 'source_id' => $source, 'style' => 'before_after', 'frame_count' => 1]);
+
+        $body = $this->body('/ui/charts');
+        $this->assertStringContainsString('Другое (описать в комментарии) — строка один строка два', $body);
+        $this->assertStringContainsString('Шум — ' . $long[5], $body);
+    }
+
     public function testBothReviewFormsOfferTheLabelsWithAPlaceholder(): void
     {
         [$source] = $this->anomaly();
