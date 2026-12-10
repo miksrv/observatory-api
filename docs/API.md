@@ -443,7 +443,7 @@ detection algorithm. Each source in the batch upserts its `source_observations` 
 the source with zero observations on *any* frame, the source itself is purged outright — its
 entire `anomalies` history and finder charts are deleted too, since a source with no observations
 left anywhere was itself a stale detection artifact from a superseded run, not a real object (see
-`SourceModel::purgeIfOrphaned()`). A source still observed on some other frame is left
+`SourceModel::purgeOrphaned()`). A source still observed on some other frame is left
 untouched — only this frame's own link is removed. An empty
 `sources: []` is a valid "found nothing this time" statement and retracts everything previously
 linked to this `frame_id`, mirroring `POST /frames/{id}/anomalies`'s replace semantics below.
@@ -451,13 +451,19 @@ linked to this `frame_id`, mirroring `POST /frames/{id}/anomalies`'s replace sem
 **Concurrent calls for the same frame** (a client retrying a call that timed out on its side while
 the first one is still running) are serialized by a per-frame named lock (`GET_LOCK`, waits up to
 30 s, then goes ahead anyway): the second call runs after the first and behaves as an ordinary
-repeat. The observation,
-the frame↔source link and a new catalogued source are each written in one atomic statement
-(`INSERT … ON DUPLICATE KEY UPDATE`), so even without the lock a concurrent call never fails on a
-unique key — the last writer's photometry wins, and `observation_count` is bumped only by the call
-that actually inserted the pairing. Sources are written in transactions of 50; a transaction
+repeat. Observations, frame↔source links and new catalogued sources are written with
+`INSERT … ON DUPLICATE KEY UPDATE`, so even without the lock a concurrent call never fails on a
+unique key — the last writer's photometry wins. `observation_count` is bumped only for a pairing the
+frame did not have yet, read inside the same transaction; only two calls for one frame running at
+once *without* the lock (it timed out) could both count the same pairing.
+
+Sources are written in transactions of 500, set-wise (a handful of statements per transaction,
+whatever its size), so a frame of ~10 000 sources takes a few hundred statements. A transaction
 that loses a deadlock or lock wait timeout to another call (two pipelines saving overlapping
-fields) is retried up to 3 times before the call fails with `500`.
+fields) is retried up to 3 times before the call fails with `500`; the transactions before it stay
+saved. The reconciliation runs only once every source is saved, so a call that dies half-way
+leaves its saved sources linked beside the old ones — the next call that completes retracts
+whatever it does not confirm, leftovers included.
 
 <details>
 <summary>Request example</summary>

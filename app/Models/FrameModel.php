@@ -110,10 +110,10 @@ class FrameModel extends BaseModel
      *      keys with `ON DELETE CASCADE` (see the migrations), so deleting
      *      the frame row cascades all three automatically — no need to
      *      delete them by hand first.
-     *   3. For each snapshotted source_id: SourceModel::purgeIfOrphaned() —
+     *   3. For the snapshotted source_ids: SourceModel::purgeOrphaned() —
      *      the exact same helper FramesController::saveSources()'s
-     *      reconciliation pass already calls when a re-analysis stops
-     *      detecting a source anywhere. Deletes the source (+ its own
+     *      reconciliation pass calls when a re-analysis stops detecting a
+     *      source anywhere (set-wise: a dense frame links thousands). Deletes the source (+ its own
      *      anomalies/charts) only if this frame was its last remaining
      *      observation; a source still observed on another frame is left
      *      completely untouched.
@@ -139,12 +139,7 @@ class FrameModel extends BaseModel
 
         $deleted = $this->delete($frameId);
 
-        $purgedSourceIds = [];
-        foreach ($sourceIds as $sourceId) {
-            if ($sourceModel->purgeIfOrphaned($sourceId)) {
-                $purgedSourceIds[] = $sourceId;
-            }
-        }
+        $purgedSourceIds = $sourceModel->purgeOrphaned($sourceIds);
 
         $this->db->transComplete();
 

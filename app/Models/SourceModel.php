@@ -31,6 +31,9 @@ class SourceModel extends BaseModel
     // created_at is handled by the DB DEFAULT — no CI timestamp management needed.
     protected $useTimestamps = false;
 
+    /** Most ids/rows per statement in the bulk helpers below. */
+    public const BULK_CHUNK = 500;
+
     protected $allowedFields = [
         'id',
         'catalog_name',
@@ -101,6 +104,97 @@ class SourceModel extends BaseModel
         )->getRowArray();
 
         return [$existing, false];
+    }
+
+    /**
+     * Ids of the catalogued sources with these identities, for many at once
+     * (POST /frames/{id}/sources looks up a whole chunk in one statement per
+     * catalog). Matched by exact string in PHP: an identity the database
+     * would also consider equal under its collation (another case, trailing
+     * spaces) is simply absent here, and the caller's createOrFind path then
+     * resolves it as findByCatalogIdentity() would.
+     *
+     * @param array<array-key, array{0: string, 1: string}> $identities key => [catalog_name, catalog_id]
+     * @param bool                                          $lock       Locking read (LOCK IN SHARE MODE), see createOrFindByCatalogIdentity()
+     *
+     * @return array<array-key, string> key => sources.id, only for the identities found
+     */
+    public function findIdsByCatalogIdentities(array $identities, bool $lock = false): array
+    {
+        $byName = [];
+        foreach ($identities as $key => [$name, $catalogId]) {
+            $byName[$name][$catalogId][] = $key;
+        }
+
+        $table = $this->db->protectIdentifiers($this->table, true);
+        $found = [];
+
+        foreach ($byName as $name => $keysById) {
+            foreach (array_chunk(array_keys($keysById), self::BULK_CHUNK) as $ids) {
+                $rows = $this->db->query(
+                    "SELECT id, catalog_name, catalog_id FROM {$table} WHERE catalog_name = "
+                    . $this->db->escape((string) $name) . ' AND catalog_id IN ('
+                    . implode(', ', array_map(fn ($id) => $this->db->escape((string) $id), $ids)) . ')'
+                    . ($lock ? ' LOCK IN SHARE MODE' : ''),
+                )->getResultArray();
+
+                foreach ($rows as $row) {
+                    if ($row['catalog_name'] !== (string) $name) {
+                        continue;
+                    }
+                    foreach ($keysById[$row['catalog_id']] ?? [] as $key) {
+                        $found[$key] = $row['id'];
+                    }
+                }
+            }
+        }
+
+        return $found;
+    }
+
+    /**
+     * Insert many `sources` rows in multi-row statements. With `$ignoreDuplicates` a row whose
+     * catalog identity already exists is left alone (`ON DUPLICATE KEY UPDATE id = id`, as in
+     * createOrFindByCatalogIdentity()) — the caller tells created rows from existing ones by
+     * reading the ids back.
+     *
+     * @param list<array<string, mixed>> $rows Every row with the same columns, `id` included
+     */
+    public function insertRows(array $rows, bool $ignoreDuplicates = false): void
+    {
+        if ($rows === []) {
+            return;
+        }
+
+        $columns = array_keys($rows[0]);
+        $head    = 'INSERT INTO ' . $this->db->protectIdentifiers($this->table, true)
+            . ' (' . implode(', ', array_map(fn (string $c): string => $this->db->escapeIdentifiers($c), $columns)) . ') VALUES ';
+
+        foreach (array_chunk($rows, self::BULK_CHUNK) as $chunk) {
+            $values = [];
+            foreach ($chunk as $row) {
+                $values[] = '(' . implode(', ', array_map(fn ($c) => $this->db->escape($row[$c]), $columns)) . ')';
+            }
+
+            $this->db->query($head . implode(', ', $values) . ($ignoreDuplicates ? ' ON DUPLICATE KEY UPDATE id = id' : ''));
+        }
+    }
+
+    /**
+     * Count one more frame for each of these existing sources — what
+     * POST /frames/{id}/sources does the first time a frame observes them.
+     *
+     * @param string[] $sourceIds
+     */
+    public function bumpObservationCount(array $sourceIds, string $obsTime): void
+    {
+        foreach (array_chunk(array_values(array_unique($sourceIds)), self::BULK_CHUNK) as $chunk) {
+            $this->db->table($this->table)
+                ->set('observation_count', 'observation_count + 1', false)
+                ->set('last_observed_at', $obsTime)
+                ->whereIn('id', $chunk)
+                ->update();
+        }
     }
 
     /**
@@ -293,7 +387,8 @@ class SourceModel extends BaseModel
      * Delete a source outright if — and only if — it no longer has any
      * `source_observations` on any frame.
      *
-     * Used by FramesController::saveSources()'s reconciliation pass: when a
+     * The rule behind FramesController::saveSources()'s reconciliation pass
+     * (which uses the set-wise purgeOrphaned() below): when a
      * re-analysis of an already-registered frame (e.g. after improving the
      * detection algorithm) no longer confirms a source it used to observe on
      * THAT frame, and retracting that one observation leaves the source with
@@ -314,17 +409,43 @@ class SourceModel extends BaseModel
      */
     public function purgeIfOrphaned(string $sourceId): bool
     {
-        $remaining = (new SourceObservationModel())
-            ->where('source_id', $sourceId)
-            ->countAllResults();
+        return $this->purgeOrphaned([$sourceId]) !== [];
+    }
 
-        if ($remaining > 0) {
-            return false;
+    /**
+     * purgeIfOrphaned() for many sources at once, in a few set-wise
+     * statements instead of several per source: a re-analysis of a dense
+     * field retracts thousands of sources (FramesController::saveSources()),
+     * and so does deleting such a frame (FrameModel::deleteWithDependents()).
+     *
+     * @param string[] $sourceIds
+     *
+     * @return string[] The ids that had no observation left anywhere and were purged
+     */
+    public function purgeOrphaned(array $sourceIds): array
+    {
+        $sourceIds = array_values(array_unique($sourceIds));
+        $orphans   = [];
+
+        foreach (array_chunk($sourceIds, self::BULK_CHUNK) as $chunk) {
+            $observed = array_flip(array_column(
+                $this->db->table('source_observations')->distinct()->select('source_id')
+                    ->whereIn('source_id', $chunk)->get()->getResultArray(),
+                'source_id',
+            ));
+
+            foreach ($chunk as $sourceId) {
+                if (! isset($observed[$sourceId])) {
+                    $orphans[] = $sourceId;
+                }
+            }
         }
 
-        $this->deleteSourcesAndDependents([$sourceId]);
+        foreach (array_chunk($orphans, self::BULK_CHUNK) as $chunk) {
+            $this->deleteSourcesAndDependents($chunk);
+        }
 
-        return true;
+        return $orphans;
     }
 
     /**
