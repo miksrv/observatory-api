@@ -31,9 +31,15 @@ class Exceptions extends BaseConfig
      * Any status codes here will NOT be logged if logging is turned on.
      * By default, only 404 (Page Not Found) exceptions are ignored.
      *
+     * 400 too: the only exception that ends in a 400 is the router's
+     * BadRequestException for a URI with disallowed characters — what
+     * vulnerability scanners send (`/.env`, `*.sql`, `$(pwd)`), logged as
+     * CRITICAL on every probe. The controllers answer their own 400s without
+     * throwing, so nothing else is silenced.
+     *
      * @var list<int>
      */
-    public array $ignoreCodes = [404];
+    public array $ignoreCodes = [400, 404];
 
     /**
      * --------------------------------------------------------------------------
