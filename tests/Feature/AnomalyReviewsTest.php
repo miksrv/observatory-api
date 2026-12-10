@@ -123,6 +123,7 @@ final class AnomalyReviewsTest extends DatabaseTestCase
         $id     = $this->createAnomaly($frame, $source);
 
         $this->post('/ui/anomalies/review', $this->uiForm([
+            'label'      => 'hot_pixel',
             'group_data' => [$this->groupData($source, ['UNKNOWN' => [$id]])],
             'note'       => 'Hot pixel, nothing on the frame',
         ]))->assertRedirect();
@@ -145,7 +146,7 @@ final class AnomalyReviewsTest extends DatabaseTestCase
         $id     = $this->createAnomaly($frame, $source);
         $form   = ['group_data' => [$this->groupData($source, ['UNKNOWN' => [$id]])]];
 
-        $this->post('/ui/anomalies/review', $this->uiForm($form));
+        $this->post('/ui/anomalies/review', $this->uiForm($form + ['label' => 'hot_pixel']));
         $this->post('/ui/anomalies/unreview', $this->uiForm($form))->assertRedirect();
 
         $this->assertSame(0, $this->reviewCount());
@@ -158,6 +159,7 @@ final class AnomalyReviewsTest extends DatabaseTestCase
         $id    = $this->createAnomaly($frame, null);
 
         $this->post('/ui/anomalies/review', $this->uiForm([
+            'label'      => 'hot_pixel',
             'group_data' => [$this->groupData(null, ['UNKNOWN' => [$id]])],
         ]))->assertRedirect();
 
@@ -170,6 +172,7 @@ final class AnomalyReviewsTest extends DatabaseTestCase
         $reviewed = $this->createAnomaly($this->createFrame('2025-04-16 20:00:00'), $source);
         $open     = $this->createAnomaly($this->createFrame('2025-04-16 20:05:00'), $source, 'MOVING_UNKNOWN');
         $this->post('/ui/anomalies/review', $this->uiForm([
+            'label'      => 'hot_pixel',
             'group_data' => [$this->groupData($source, ['UNKNOWN' => [$reviewed]])],
             'note'       => 'first look',
         ]));
@@ -183,6 +186,7 @@ final class AnomalyReviewsTest extends DatabaseTestCase
 
         // Marking again with no note keeps the earlier one.
         $this->post('/ui/anomalies/review', $this->uiForm([
+            'label'      => 'hot_pixel',
             'group_data' => [$this->groupData($source, ['UNKNOWN' => [$reviewed], 'MOVING_UNKNOWN' => [$open]])],
         ]));
         $notes = array_column(\Config\Database::connect()->table('anomaly_reviews')->orderBy('anomaly_type')->get()->getResultArray(), 'note', 'anomaly_type');
@@ -194,6 +198,7 @@ final class AnomalyReviewsTest extends DatabaseTestCase
         $source = $this->createSource();
         $id     = $this->createAnomaly($this->createFrame(), $source);
         $this->post('/ui/anomalies/review', $this->uiForm([
+            'label'      => 'hot_pixel',
             'group_data' => [$this->groupData($source, ['UNKNOWN' => [$id]])],
         ]));
 
@@ -212,6 +217,7 @@ final class AnomalyReviewsTest extends DatabaseTestCase
         $id     = $this->createAnomaly($frame, $source);
 
         $this->post('/ui/anomalies/review', $this->uiForm([
+            'label'      => 'hot_pixel',
             'group_data' => [$this->groupData($source, ['UNKNOWN' => [$id]])],
             'note'       => 'residual',
         ]));
@@ -238,6 +244,7 @@ final class AnomalyReviewsTest extends DatabaseTestCase
         $id     = $this->createAnomaly($frame, $source);
 
         $this->post('/ui/anomalies/review', $this->uiForm([
+            'label'      => 'hot_pixel',
             'group_data' => [$this->groupData($source, ['UNKNOWN' => [$id]])],
         ]));
 
@@ -266,6 +273,7 @@ final class AnomalyReviewsTest extends DatabaseTestCase
         $this->createChart($other);
 
         $this->post('/ui/charts/review', $this->uiForm([
+            'label'      => 'hot_pixel',
             'source_ids' => [$source],
             'note'       => 'coma residual in the corner',
         ]))->assertRedirect();
@@ -290,7 +298,8 @@ final class AnomalyReviewsTest extends DatabaseTestCase
         $keep = $this->createSource();
         $this->createChart($keep);
 
-        $this->post('/ui/charts/review', $this->uiForm(['source_ids' => [$source]]));
+        $this->post('/ui/charts/review', $this->uiForm([
+            'label'      => 'hot_pixel','source_ids' => [$source]]));
         $this->post('/ui/charts/delete', $this->uiForm(['source_ids' => [$source]]))->assertRedirect();
 
         $db = \Config\Database::connect();
@@ -317,6 +326,7 @@ final class AnomalyReviewsTest extends DatabaseTestCase
         $this->createAnomaly($frame, $another);
 
         $this->post('/ui/anomalies/review', $this->uiForm([
+            'label'      => 'hot_pixel',
             'group_data' => [$this->groupData($source, ['UNKNOWN' => [$id]])],
         ]));
 
@@ -330,6 +340,7 @@ final class AnomalyReviewsTest extends DatabaseTestCase
         $source = $this->createSource();
         $id     = $this->createAnomaly($frame, $source);
         $this->post('/ui/anomalies/review', $this->uiForm([
+            'label'      => 'hot_pixel',
             'group_data' => [$this->groupData($source, ['UNKNOWN' => [$id]])],
         ]));
 

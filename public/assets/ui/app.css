@@ -2218,6 +2218,8 @@ body.selbar-open .page.fill.bleed {
 .selbar select.input {
     width: auto;
     min-width: 210px;
+    /* The review label list has long titles: the bar must stay one line. */
+    max-width: 260px;
     background-color: var(--rail-bg-2);
     border-color: var(--rail-line);
     color: var(--rail-text);

@@ -5,6 +5,7 @@
  * @var string       $filterSourceId
  * @var string       $filterStyle
  * @var string       $filterReview  '' (all), 'new' or 'done'
+ * @var array<string, string> $reviewLabels  label code => title, in display order (ReviewLabels::options())
  * @var \App\Libraries\UiListQuery $list
  */
 $this->extend('web/layout');
@@ -99,7 +100,7 @@ $styleTone = static fn (string $style): string => match ($style) {
                     <span class="shot-style"><?= ui_chip($chart['style'], $styleTone($chart['style'])) ?></span>
                     <?php if ($chart['source_id'] && (int) $chart['anomaly_count'] > 0): ?>
                         <span class="shot-review"><?= (int) $chart['open_count'] === 0
-                            ? ui_chip('проверено', 'green', 'Все аномалии источника отмечены проверенными')
+                            ? ui_chip('проверено', 'green', $chart['review_captions'] !== [] ? implode(' · ', $chart['review_captions']) : 'Все аномалии источника отмечены проверенными')
                             : ui_chip((int) $chart['open_count'] . ' не проверено', 'amber', 'Аномалий источника без отметки «проверено»') ?></span>
                     <?php endif; ?>
                     <a class="shot-img" href="<?= esc($imageUrl, 'attr') ?>" data-lightbox data-caption="<?= esc($title . ' · ' . $chart['style'], 'attr') ?>">
@@ -115,6 +116,11 @@ $styleTone = static fn (string $style): string => match ($style) {
                             <div class="shot-meta">
                                 <span class="id mono"><?= esc($chart['source_id']) ?></span>
                             </div>
+                            <?php if ($chart['review_captions'] !== []): ?>
+                                <div class="shot-meta">
+                                    <span title="<?= esc(implode(' · ', $chart['review_captions']), 'attr') ?>"><?= ui_icon('check', 13) ?> <?= esc(implode(' · ', $chart['review_captions'])) ?></span>
+                                </div>
+                            <?php endif; ?>
                             <?php if (! empty($chart['src_ra']) && ! empty($chart['src_dec'])): ?>
                                 <div class="shot-meta">
                                     <a class="coords" href="<?= esc(ui_aladin($chart['src_ra'], $chart['src_dec'], 0.1), 'attr') ?>" target="_blank" rel="noopener" title="Открыть в Aladin Lite">
@@ -155,24 +161,31 @@ $styleTone = static fn (string $style): string => match ($style) {
             <span class="count"><b data-sel-count>0</b>выбрано</span>
             <button class="btn" type="button" data-pick-every>Выбрать все</button>
             <span class="sep"></span>
-            <input class="input narrow" type="text" name="note" form="merge-form" maxlength="1000" placeholder="Заметка: что это на кадре" aria-label="Заметка к проверке" data-enter="review">
+            <?php // Required for «Проверено» only: the other buttons carry formnovalidate. ?>
+            <select class="input" name="label" form="merge-form" required aria-label="Что на кадре" data-enter="review">
+                <option value="" disabled selected>Что на кадре…</option>
+                <?php foreach ($reviewLabels as $code => $title): ?>
+                    <option value="<?= esc($code, 'attr') ?>"><?= esc($title) ?></option>
+                <?php endforeach; ?>
+            </select>
+            <input class="input narrow" type="text" name="note" form="merge-form" maxlength="1000" placeholder="Комментарий (необязательно)" aria-label="Комментарий к проверке" data-enter="review">
             <button class="btn primary" type="submit" form="merge-form" formaction="/ui/charts/review" data-min-select="1" data-needs="source" data-enter-target="review"
                     title="Посмотрел, ничего интересного: все текущие аномалии источников уйдут из непроверенных и из счётчиков">
                 <?= ui_icon('check', 14) ?>Проверено
             </button>
-            <button class="btn" type="submit" form="merge-form" formaction="/ui/charts/delete" data-min-select="1"
+            <button class="btn" type="submit" form="merge-form" formaction="/ui/charts/delete" formnovalidate data-min-select="1"
                     data-confirm="Будут удалены выбранные графики ({n}; у источника — все его графики). Аномалии, отметки «проверено» и сами кадры останутся."
                     data-confirm-title="Удалить графики?" data-confirm-ok="Удалить" data-danger>
                 <?= ui_icon('trash', 14) ?>Удалить графики
             </button>
-            <button class="btn danger" type="submit" form="merge-form" formaction="/ui/charts/delete-frames" data-min-select="1" data-needs="preview"
+            <button class="btn danger" type="submit" form="merge-form" formaction="/ui/charts/delete-frames" formnovalidate data-min-select="1" data-needs="preview"
                     title="Для выбранных превью каталога: удалить сами FITS-кадры"
                     data-confirm="Кадры выбранных превью будут удалены: файлы уйдут в FITS_REJECTED, кадры со всеми наблюдениями и аномалиями — из базы, превью — из галереи, когда pipeline выполнит задачу «Удаление кадра»."
                     data-confirm-title="Удалить кадры?" data-confirm-ok="Удалить кадры" data-danger>
                 <?= ui_icon('frames', 14) ?>Удалить кадры
             </button>
             <span class="sep"></span>
-            <button class="btn" type="submit" form="merge-form" data-min-select="2" data-needs="source"
+            <button class="btn" type="submit" form="merge-form" formnovalidate data-min-select="2" data-needs="source"
                     data-confirm="Выбранные источники станут одним новым. Их графики и аномалии будут удалены — потом поставьте «Поиск аномалий» для затронутых кадров и «Построение графиков» для нового источника."
                     data-confirm-title="Объединить источники?" data-confirm-ok="Объединить" data-danger>
                 <?= ui_icon('merge', 14) ?>Объединить

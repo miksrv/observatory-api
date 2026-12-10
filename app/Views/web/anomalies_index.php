@@ -2,6 +2,7 @@
 /**
  * @var list<array>           $groups  anomalies grouped by source (AnomaliesController::index())
  * @var list<string>          $anomalyTypes
+ * @var array<string, string> $reviewLabels  label code => title, in display order (ReviewLabels::options())
  * @var array<string, string> $filters
  * @var \App\Libraries\UiListQuery $list
  */
@@ -11,7 +12,7 @@ $this->setVar('active', 'anomalies');
 $this->setVar('fill', true);
 $this->setVar('bleed', true);
 
-$filtered = $filters['anomaly_type'] !== '' || $filters['object'] !== '' || $filters['frame_id'] !== '' || $filters['source_id'] !== '';
+$filtered = $filters['anomaly_type'] !== '' || $filters['object'] !== '' || $filters['frame_id'] !== '' || $filters['source_id'] !== '' || $filters['label'] !== '';
 $typeTone = static fn (string $type): string => match ($type) {
     'SUPERNOVA_CANDIDATE', 'MOVING_UNKNOWN', 'UNKNOWN' => 'red',
     'ASTEROID', 'COMET'                                 => 'blue',
@@ -35,7 +36,7 @@ $typeTone = static fn (string $type): string => match ($type) {
     </nav>
 
     <form class="filters" method="get" action="/ui/anomalies" style="border-radius: 0">
-        <?php foreach ($list->keptParams('anomaly_type', 'object', 'frame_id', 'source_id', 'page') as $name => $value): ?>
+        <?php foreach ($list->keptParams('anomaly_type', 'label', 'object', 'frame_id', 'source_id', 'page') as $name => $value): ?>
             <input type="hidden" name="<?= esc($name, 'attr') ?>" value="<?= esc($value, 'attr') ?>">
         <?php endforeach; ?>
         <label class="field wide">
@@ -47,6 +48,18 @@ $typeTone = static fn (string $type): string => match ($type) {
                 <?php endforeach; ?>
             </select>
         </label>
+        <?php if ($filters['review'] === 'done'): ?>
+            <label class="field wide">
+                <span class="label">Метка</span>
+                <select class="input" name="label" data-autosubmit>
+                    <option value="">Все метки</option>
+                    <option value="none" <?= $filters['label'] === 'none' ? 'selected' : '' ?>>Без метки</option>
+                    <?php foreach ($reviewLabels as $code => $title): ?>
+                        <option value="<?= esc($code, 'attr') ?>" <?= $code === $filters['label'] ? 'selected' : '' ?>><?= esc($title) ?></option>
+                    <?php endforeach; ?>
+                </select>
+            </label>
+        <?php endif; ?>
         <label class="field">
             <span class="label">Объект</span>
             <input class="input" type="text" name="object" value="<?= esc($filters['object'], 'attr') ?>" placeholder="M31">
@@ -60,7 +73,7 @@ $typeTone = static fn (string $type): string => match ($type) {
             <input class="input mono" type="text" name="source_id" value="<?= esc($filters['source_id'], 'attr') ?>">
         </label>
         <div class="actions">
-            <?php if ($filtered): ?><a class="btn ghost" href="<?= esc(ui_query(['anomaly_type' => null, 'object' => null, 'frame_id' => null, 'source_id' => null, 'page' => null]), 'attr') ?>"><?= ui_icon('x', 14) ?>Сбросить</a><?php endif; ?>
+            <?php if ($filtered): ?><a class="btn ghost" href="<?= esc(ui_query(['anomaly_type' => null, 'label' => null, 'object' => null, 'frame_id' => null, 'source_id' => null, 'page' => null]), 'attr') ?>"><?= ui_icon('x', 14) ?>Сбросить</a><?php endif; ?>
             <button class="btn" type="submit"><?= ui_icon('search', 14) ?>Показать</button>
         </div>
     </form>
@@ -113,7 +126,7 @@ $typeTone = static fn (string $type): string => match ($type) {
                                 <?php if ($g['has_alert']): ?><?= ui_chip('alert', 'red', 'Есть алерт', true) ?><?php endif; ?>
                                 <?php foreach ($g['types'] as $type): ?><?= ui_chip($type, $typeTone($type)) ?><?php endforeach; ?>
                                 <?php if ($g['reviewed'] > 0): ?>
-                                    <?= ui_chip($g['reviewed'] === count($g['anomaly_ids']) ? 'проверено' : 'проверено ' . $g['reviewed'] . '/' . count($g['anomaly_ids']), 'green', $g['review_notes'] !== [] ? implode(' · ', $g['review_notes']) : 'Без заметки') ?>
+                                    <?= ui_chip($g['reviewed'] === count($g['anomaly_ids']) ? 'проверено' : 'проверено ' . $g['reviewed'] . '/' . count($g['anomaly_ids']), 'green', $g['review_notes'] !== [] ? implode(' · ', $g['review_notes']) : 'Без метки') ?>
                                 <?php endif; ?>
                             </span>
                             <?php if ($g['review_notes'] !== []): ?>
@@ -156,21 +169,28 @@ $typeTone = static fn (string $type): string => match ($type) {
         <div class="selbar" data-empty>
             <span class="count"><b data-sel-count>0</b>выбрано</span>
             <span class="sep"></span>
-            <button class="btn primary" type="submit" data-min-select="1" data-needs="hasSource" title="По одному графику на каждый тип аномалии источника">
+            <button class="btn primary" type="submit" formnovalidate data-min-select="1" data-needs="hasSource" title="По одному графику на каждый тип аномалии источника">
                 <?= ui_icon('charts', 14) ?>Построить графики
             </button>
             <span class="sep"></span>
-            <input class="input" type="text" name="note" maxlength="1000" placeholder="Заметка: что это на кадре" aria-label="Заметка к проверке" data-enter="review">
+            <?php // Required for «Проверено» only: the other buttons carry formnovalidate. ?>
+            <select class="input" name="label" required aria-label="Что на кадре" data-enter="review">
+                <option value="" disabled selected>Что на кадре…</option>
+                <?php foreach ($reviewLabels as $code => $title): ?>
+                    <option value="<?= esc($code, 'attr') ?>"><?= esc($title) ?></option>
+                <?php endforeach; ?>
+            </select>
+            <input class="input narrow" type="text" name="note" maxlength="1000" placeholder="Комментарий (необязательно)" aria-label="Комментарий к проверке" data-enter="review">
             <button class="btn" type="submit" formaction="/ui/anomalies/review" data-min-select="1" data-enter-target="review" data-needs="hasSource"
                     title="Отметить: посмотрел, ничего интересного. Уйдут из непроверенных и из счётчиков">
                 <?= ui_icon('check', 14) ?>Проверено
             </button>
             <?php if ($filters['review'] !== 'new'): ?>
-                <button class="btn" type="submit" formaction="/ui/anomalies/unreview" data-min-select="1" data-needs="hasSource" title="Вернуть в непроверенные">
+                <button class="btn" type="submit" formaction="/ui/anomalies/unreview" formnovalidate data-min-select="1" data-needs="hasSource" title="Вернуть в непроверенные">
                     <?= ui_icon('x', 14) ?>Снять отметку
                 </button>
             <?php endif; ?>
-            <button class="btn danger solid" type="submit" formaction="/ui/anomalies/delete"
+            <button class="btn danger solid" type="submit" formaction="/ui/anomalies/delete" formnovalidate
                     data-confirm="Будут удалены аномалии выбранных групп ({n}) и все графики их источников. Это необратимо."
                     data-confirm-title="Удалить аномалии?" data-confirm-ok="Удалить" data-danger>
                 <?= ui_icon('trash', 14) ?>Удалить

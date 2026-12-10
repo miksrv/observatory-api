@@ -54,6 +54,9 @@ README.md's Architecture section for the full picture.
   anomaly_type)` — what a DETECT_ANOMALIES or ANALYZE re-run keeps — and joined back by
   `AnomalyReviewModel::joinReviews()`. The anomalies list and the dashboard count only
   unreviewed anomalies by default.
+  A review carries a `label` from `App\Libraries\ReviewLabels` (required in the UI, the future
+  real/bogus training classes) plus an optional `note`: label codes are append-only — never rename
+  or remove one, only add (a title may change).
 - **`source_observations.saturated`/`from_subtraction` exist so anomaly detection can be decoupled
   from astrometry/photometry.** They mirror observatory-pipeline's own transient per-source flags
   — without persisting them, a standalone `DETECT_ANOMALIES` task re-run purely from stored data
