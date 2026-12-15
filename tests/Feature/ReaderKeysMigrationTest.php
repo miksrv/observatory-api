@@ -22,7 +22,7 @@ final class ReaderKeysMigrationTest extends DatabaseTestCase
     protected function setUp(): void
     {
         parent::setUp();
-        foreach (['task_items', 'tasks', 'anomalies', 'frame_sources', 'source_observations', 'sources', 'frames'] as $table) {
+        foreach (['task_items', 'tasks', 'anomalies', 'source_observations', 'sources', 'frames'] as $table) {
             $this->db()->query("DELETE FROM {$table}");
         }
     }

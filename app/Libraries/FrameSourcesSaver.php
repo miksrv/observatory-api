@@ -2,7 +2,6 @@
 
 namespace App\Libraries;
 
-use App\Models\FrameSourceModel;
 use App\Models\SourceModel;
 use App\Models\SourceObservationModel;
 use CodeIgniter\Database\BaseConnection;
@@ -11,7 +10,7 @@ use CodeIgniter\Database\Exceptions\DatabaseException;
 /**
  * The work behind POST /frames/{id}/sources (FramesController::saveSources(), whose docblock
  * describes the endpoint): resolve every submitted source to a `sources` row, save its
- * observation and link, then retract what the call no longer confirms.
+ * observation, then retract what the call no longer confirms.
  *
  * Set-wise, a chunk at a time. Doing it one source at a time took four or five statements per
  * source; a 5 000-source frame (about 20 000 statements) ran past the hosting's 30 s
@@ -48,7 +47,6 @@ final class FrameSourcesSaver
 
     private SourceModel $sources;
     private SourceObservationModel $observations;
-    private FrameSourceModel $links;
 
     // ---- State of this request, committed chunk by chunk ----
 
@@ -81,7 +79,6 @@ final class FrameSourcesSaver
     ) {
         $this->sources      = new SourceModel();
         $this->observations = new SourceObservationModel();
-        $this->links        = new FrameSourceModel();
     }
 
     /**
@@ -147,10 +144,10 @@ final class FrameSourcesSaver
     }
 
     /**
-     * Retract every source linked to this frame before the request but not confirmed by it:
-     * delete this frame's observation and link, and purge a source left with no observation
-     * anywhere (SourceModel::purgeOrphaned()). `$previousSourceIds` is every source linked when
-     * the request started — including what an earlier run killed half-way left behind, so a
+     * Retract every source observed on this frame before the request but not confirmed by it:
+     * delete this frame's observation of it, and purge a source left with no observation
+     * anywhere (SourceModel::purgeOrphaned()). `$previousSourceIds` is every source observed on it
+     * when the request started — including what an earlier run killed half-way left behind, so a
      * completed run always leaves exactly what it confirmed.
      *
      * @param string[] $previousSourceIds
@@ -177,7 +174,6 @@ final class FrameSourcesSaver
                 function () use ($vacated): int {
                     $this->db->transStart();
                     $this->observations->deleteForFrame($this->frameId, $vacated);
-                    $this->links->unlinkSourcesFromFrame($this->frameId, $vacated);
                     $purged = count($this->sources->purgeOrphaned($vacated));
 
                     if (! $this->db->transComplete()) {
@@ -350,12 +346,9 @@ final class FrameSourcesSaver
         $byId = $observations;
         usort($byId, static fn (array $a, array $b): int => strcmp($a['source_id'], $b['source_id']));
         sort($bump, SORT_STRING);
-        $linkIds = array_values(array_unique($chunkSourceIds));
-        sort($linkIds, SORT_STRING);
 
         $this->observations->upsertManyForFrameSource($byId);
         $this->sources->bumpObservationCount($bump, $this->obsTime);
-        $this->links->linkSourcesToFrame($this->frameId, $linkIds);
     }
 
     /**

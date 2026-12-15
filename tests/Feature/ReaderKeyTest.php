@@ -36,7 +36,6 @@ final class ReaderKeyTest extends DatabaseTestCase
         $db->query('DELETE FROM task_items');
         $db->query('DELETE FROM tasks');
         $db->query('DELETE FROM anomalies');
-        $db->query('DELETE FROM frame_sources');
         $db->query('DELETE FROM source_observations');
         $db->query('DELETE FROM sources');
         $db->query('DELETE FROM frames');

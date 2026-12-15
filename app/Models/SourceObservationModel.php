@@ -184,6 +184,41 @@ class SourceObservationModel extends BaseModel
     }
 
     /**
+     * Every source observed on this frame (served by uk_srcobs_frame_source).
+     *
+     * @return string[]
+     */
+    public function getSourceIdsForFrame(string $frameId): array
+    {
+        return array_column(
+            $this->db->table($this->table)->select('source_id')->where('frame_id', $frameId)
+                ->get()->getResultArray(),
+            'source_id',
+        );
+    }
+
+    /**
+     * Every frame these sources were observed on (served by idx_srcobs_lightcurve).
+     *
+     * @param string[] $sourceIds
+     *
+     * @return string[]
+     */
+    public function getFrameIdsForSources(array $sourceIds): array
+    {
+        if ($sourceIds === []) {
+            return [];
+        }
+
+        return array_column(
+            $this->db->table($this->table)->distinct()->select('frame_id')
+                ->whereIn('source_id', array_values($sourceIds))
+                ->get()->getResultArray(),
+            'frame_id',
+        );
+    }
+
+    /**
      * Every observation within `$radiusArcsec` of any of the given positions
      * — the bounding boxes findNearestSourceId() queries one at a time
      * (boundingBoxCandidates()), sent as one statement per BOXES_PER_QUERY

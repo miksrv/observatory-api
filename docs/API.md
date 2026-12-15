@@ -437,9 +437,9 @@ overwrite the first's.
 **Reconciling by `frame_id` (idempotent re-analysis):** this call is safe to repeat for the same
 `frame_id` — e.g. an operator re-runs ANALYZE on an already-processed file after improving the
 detection algorithm. Each source in the batch upserts its `source_observations` row (keyed by
-`(frame_id, source_id)`) rather than always inserting. Then, any source that was linked to this
+`(frame_id, source_id)`) rather than always inserting. Then, any source that was observed on this
 `frame_id` *before* this call but is **not** present in this batch is retracted: its
-`source_observations`/`frame_sources` rows for this frame are deleted. If that retraction leaves
+`source_observations` row for this frame is deleted. If that retraction leaves
 the source with zero observations on *any* frame, the source itself is purged outright — its
 entire `anomalies` history and finder charts are deleted too, since a source with no observations
 left anywhere was itself a stale detection artifact from a superseded run, not a real object (see
@@ -752,7 +752,7 @@ at.
 `POST /tasks/{id}/items/progress` below. That report is what actually triggers the DB-side
 deletion — `TasksController::postItemsProgress()` calls `FrameModel::deleteWithDependents()` for
 the item's `frame_id` the moment it sees `DONE` on a `DELETE_FRAME` item, cascading to that
-frame's `source_observations`/`frame_sources`/`anomalies` (via existing `ON DELETE CASCADE` FKs)
+frame's `source_observations`/`anomalies` (via existing `ON DELETE CASCADE` FKs)
 and purging any source left with zero observations anywhere as a result (same
 `SourceModel::purgeIfOrphaned()` used by `POST /frames/{id}/sources`'s own reconciliation, below).
 A missing file (already relocated/deleted out-of-band) does not block this — the pipeline still

@@ -5,7 +5,6 @@ namespace App\Controllers\Api\V1;
 use App\Controllers\BaseApiController;
 use App\Libraries\SkyMath;
 use App\Models\FrameModel;
-use App\Models\FrameSourceModel;
 use App\Models\SourceChartModel;
 use App\Models\SourceModel;
 use App\Models\SourceObservationModel;
@@ -212,8 +211,7 @@ class SourcesController extends BaseApiController
         // ----------------------------------------------------------------
         // Get linked frames
         // ----------------------------------------------------------------
-        $frameSourceModel = new FrameSourceModel();
-        $frameIds         = $frameSourceModel->getFrameIdsForSource($id);
+        $frameIds = (new SourceObservationModel())->getFrameIdsForSources([$id]);
 
         if (empty($frameIds)) {
             return $this->respondOk([

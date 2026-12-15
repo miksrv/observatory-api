@@ -9,7 +9,6 @@ use App\Libraries\PipelineIdentity;
 use App\Libraries\SkyMath;
 use App\Models\AnomalyModel;
 use App\Models\FrameModel;
-use App\Models\FrameSourceModel;
 use App\Models\PipelineModel;
 use App\Models\SourceModel;
 use App\Models\SourceObservationModel;
@@ -384,11 +383,11 @@ class FramesController extends BaseApiController
      */
     private function saveSourcesForFrame(string $id, array $frame, array $sources): ResponseInterface
     {
-        // Snapshot of source_ids currently linked to this frame BEFORE
+        // Snapshot of source_ids currently observed on this frame BEFORE
         // processing this batch — the reconciliation diffs this against what
         // the batch actually confirms. It includes whatever an earlier call
-        // killed half-way left linked, so a completed call retracts that too.
-        $previousSourceIds = (new FrameSourceModel())->getSourceIdsForFrame($id);
+        // killed half-way left behind, so a completed call retracts that too.
+        $previousSourceIds = (new SourceObservationModel())->getSourceIdsForFrame($id);
         $saver             = new FrameSourcesSaver(\Config\Database::connect(), $id, $frame['obs_time']);
 
         try {

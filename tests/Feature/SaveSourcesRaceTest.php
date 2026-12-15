@@ -2,7 +2,6 @@
 
 namespace Tests\Feature;
 
-use App\Models\FrameSourceModel;
 use App\Models\SourceModel;
 use App\Models\SourceObservationModel;
 use CodeIgniter\Test\FeatureTestTrait;
@@ -11,9 +10,8 @@ use Tests\Support\DatabaseTestCase;
 /**
  * POST /frames/{id}/sources under a retried request: the pipeline gives up
  * after 30 s and retries while the first call is still running, and the
- * second call's "no observation row / no link yet" lookups were overtaken by
- * the first call's inserts — a 500 on uk_srcobs_frame_source /
- * uk_frame_source. The writes are now single atomic statements; these tests
+ * second call's "no observation row yet" lookups were overtaken by the
+ * first call's inserts — a 500 on uk_srcobs_frame_source. The writes are now single atomic statements; these tests
  * replay the overtaken lookup against the helpers directly (a feature test
  * can't pause a request between two statements) and check the endpoint's
  * idempotency end to end.
@@ -32,7 +30,6 @@ final class SaveSourcesRaceTest extends DatabaseTestCase
         $db = $this->db();
         $db->query('DELETE FROM source_charts');
         $db->query('DELETE FROM anomalies');
-        $db->query('DELETE FROM frame_sources');
         $db->query('DELETE FROM source_observations');
         $db->query('DELETE FROM sources');
         $db->query('DELETE FROM frames');
@@ -113,17 +110,6 @@ final class SaveSourcesRaceTest extends DatabaseTestCase
         $this->assertCount(1, $rows);
         $this->assertSame($firstId, $rows[0]['id']);
         $this->assertEqualsWithDelta(14.5, (float) $rows[0]['mag'], 1e-6);
-    }
-
-    public function testLinkingTheSameSourceTwiceKeepsOneLink(): void
-    {
-        $frameId  = $this->createFrame();
-        $sourceId = $this->createSource('Gaia DR3 2');
-        $model    = new FrameSourceModel();
-
-        $this->assertTrue($model->linkSourceToFrame($frameId, $sourceId));
-        $this->assertFalse($model->linkSourceToFrame($frameId, $sourceId));
-        $this->assertSame(1, $this->db()->table('frame_sources')->where('frame_id', $frameId)->countAllResults());
     }
 
     /**
@@ -220,7 +206,6 @@ final class SaveSourcesRaceTest extends DatabaseTestCase
 
         $db = $this->db();
         $this->assertSame(120, $db->table('source_observations')->where('frame_id', $frameId)->countAllResults());
-        $this->assertSame(120, $db->table('frame_sources')->where('frame_id', $frameId)->countAllResults());
 
         $preExisting = 0;
         foreach ($existing as $catalogId => $sourceId) {

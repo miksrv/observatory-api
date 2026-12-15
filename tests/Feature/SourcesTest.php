@@ -34,7 +34,6 @@ final class SourcesTest extends DatabaseTestCase
         $db = \Config\Database::connect();
         $db->query('DELETE FROM source_charts');
         $db->query('DELETE FROM anomalies');
-        $db->query('DELETE FROM frame_sources');
         $db->query('DELETE FROM source_observations');
         $db->query('DELETE FROM sources');
         $db->query('DELETE FROM frames');
@@ -651,7 +650,6 @@ final class SourcesTest extends DatabaseTestCase
         $db = \Config\Database::connect();
         $this->assertNull($db->table('sources')->where('id', $droppedSourceId)->get()->getRowArray());
         $this->assertNull($db->table('source_observations')->where('source_id', $droppedSourceId)->get()->getRowArray());
-        $this->assertNull($db->table('frame_sources')->where('source_id', $droppedSourceId)->get()->getRowArray());
     }
 
     /**

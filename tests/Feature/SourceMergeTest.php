@@ -52,7 +52,6 @@ final class SourceMergeTest extends DatabaseTestCase
         $db = \Config\Database::connect();
         $db->query('DELETE FROM source_charts');
         $db->query('DELETE FROM anomalies');
-        $db->query('DELETE FROM frame_sources');
         $db->query('DELETE FROM source_observations');
         $db->query('DELETE FROM sources');
         $db->query('DELETE FROM frames');
@@ -79,8 +78,7 @@ final class SourceMergeTest extends DatabaseTestCase
     /**
      * Insert one uncatalogued source (catalog_name/catalog_id both null —
      * the comet-fragment case this feature exists for) with exactly one
-     * observation on a fresh frame, plus the matching `frame_sources` link
-     * row (production ingestion writes both, not just source_observations).
+     * observation on a fresh frame.
      *
      * @return array{source_id: string, frame_id: string}
      */
@@ -108,12 +106,6 @@ final class SourceMergeTest extends DatabaseTestCase
             'dec'       => $dec,
             'mag'       => 12.9,
             'obs_time'  => $obsTime,
-        ]);
-
-        $db->table('frame_sources')->insert([
-            'id'        => uniqid('', true),
-            'frame_id'  => $frameId,
-            'source_id' => $sourceId,
         ]);
 
         return ['source_id' => $sourceId, 'frame_id' => $frameId];
@@ -219,15 +211,10 @@ final class SourceMergeTest extends DatabaseTestCase
         $this->assertSame(222.606, (float) $obs[0]['ra']);
         $this->assertSame(32.643, (float) $obs[2]['dec']);
 
-        // frame_sources re-linked onto the target; old links are gone (not
-        // just orphaned — see SourceModel::mergeSources()'s docblock on why
-        // this can't be a raw reassignment given the uk_frame_source unique
-        // key, and is instead done via the idempotent linkSourceToFrame()).
-        $links = $db->table('frame_sources')->where('source_id', $targetId)->get()->getResultArray();
-        $this->assertCount(3, $links);
+        // No observation is left on the merged-away ids.
         $this->assertSame(
             0,
-            $db->table('frame_sources')
+            $db->table('source_observations')
                 ->whereIn('source_id', [$a['source_id'], $b['source_id'], $c['source_id']])
                 ->countAllResults()
         );

@@ -31,7 +31,6 @@ final class FramesCoveringTest extends DatabaseTestCase
     {
         $db = \Config\Database::connect();
         $db->query('DELETE FROM anomalies');
-        $db->query('DELETE FROM frame_sources');
         $db->query('DELETE FROM source_observations');
         $db->query('DELETE FROM sources');
         $db->query('DELETE FROM frames');

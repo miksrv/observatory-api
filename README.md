@@ -280,7 +280,6 @@ except `settings` which uses a plain auto-increment `INT` PK.
 | `frames` | Metadata for each FITS frame |
 | `sources` | Catalog of unique celestial objects (matched by catalog identity, not position) |
 | `source_observations` | Photometric measurements per epoch (light curves + per-epoch positions) |
-| `frame_sources` | Many-to-many link between frames and sources |
 | `anomalies` | Classified anomalies per frame |
 | `source_charts` | Current finder-chart PNG metadata per source (image bytes live on disk) |
 | `settings` | Pipeline configuration parameters (key-value pairs, seeded with defaults) |
