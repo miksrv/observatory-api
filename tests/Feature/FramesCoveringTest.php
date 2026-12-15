@@ -6,7 +6,9 @@ use Tests\Support\DatabaseTestCase;
 use CodeIgniter\Test\FeatureTestTrait;
 
 /**
- * Feature tests for GET /api/v1/frames/covering
+ * Coverage geometry of POST /api/v1/frames/covering/batch, one position at a time: frame
+ * corners, unknown frame size, the RA seam and the poles (request validation and the batch
+ * shape are in BatchTest).
  *
  * @internal
  */
@@ -15,7 +17,7 @@ final class FramesCoveringTest extends DatabaseTestCase
     use FeatureTestTrait;
 
     private const API_KEY  = 'your-secret-key-here';
-    private const ENDPOINT = '/api/v1/frames/covering';
+    private const ENDPOINT = '/api/v1/frames/covering/batch';
 
     // -------------------------------------------------------------------------
     // Test lifecycle
@@ -75,46 +77,14 @@ final class FramesCoveringTest extends DatabaseTestCase
 
     private function coveringIds(float $ra, float $dec): array
     {
-        $result = $this->withHeaders($this->authHeaders())
-            ->get(self::ENDPOINT, [
-                'ra'          => (string) $ra,
-                'dec'         => (string) $dec,
+        $result = $this->withHeaders($this->authHeaders())->withBodyFormat('json')
+            ->post(self::ENDPOINT, [
+                'positions'   => [['ra' => $ra, 'dec' => $dec]],
                 'before_time' => '2025-01-01T00:00:00Z',
             ]);
         $result->assertStatus(200);
 
-        return array_column(json_decode($result->getJSON(), true)['data'], 'id');
-    }
-
-    // -------------------------------------------------------------------------
-    // Happy path
-    // -------------------------------------------------------------------------
-
-    public function testValidQueryReturnsFramesThatCoverThePoint(): void
-    {
-        // Frame centred at (202.4696, 47.1952) with FOV 1.25 deg.
-        // The query point is the same as the centre — definitely inside.
-        $this->createFrame();
-
-        $result = $this->withHeaders($this->authHeaders())
-            ->get(self::ENDPOINT, [
-                'ra'          => '202.4696',
-                'dec'         => '47.1952',
-                'before_time' => '2025-01-01T00:00:00Z',
-            ]);
-
-        $result->assertStatus(200);
-        $json = json_decode($result->getJSON(), true);
-        $this->assertArrayHasKey('data', $json);
-        $this->assertNotEmpty($json['data']);
-
-        $frame = $json['data'][0];
-        $this->assertArrayHasKey('id', $frame);
-        $this->assertArrayHasKey('filename', $frame);
-        $this->assertArrayHasKey('obs_time', $frame);
-        $this->assertArrayHasKey('ra_center', $frame);
-        $this->assertArrayHasKey('dec_center', $frame);
-        $this->assertArrayHasKey('fov_deg', $frame);
+        return array_column(json_decode($result->getJSON(), true)['results']['0'], 'id');
     }
 
     /**
@@ -150,96 +120,6 @@ final class FramesCoveringTest extends DatabaseTestCase
         $this->assertNotContains($frameId, $this->coveringIds(180.0 + 0.75 / M_SQRT2, 0.75 / M_SQRT2));
     }
 
-    public function testQueryAtPointNoCoverageReturnsEmptyData(): void
-    {
-        // Query a point far from any frame data
-        $result = $this->withHeaders($this->authHeaders())
-            ->get(self::ENDPOINT, [
-                'ra'          => '0.0001',
-                'dec'         => '0.0001',
-                'before_time' => '2025-01-01T00:00:00Z',
-            ]);
-
-        $result->assertStatus(200);
-        $json = json_decode($result->getJSON(), true);
-        $this->assertSame([], $json['data']);
-    }
-
-    /**
-     * A frame observed after before_time must not appear in the results.
-     */
-    public function testFrameObservedAfterBeforeTimeIsExcluded(): void
-    {
-        // Insert a frame with obs_time after the before_time cutoff
-        $this->createFrame(10.0, 10.0, 5.0, '2030-01-01 00:00:00');
-
-        $result = $this->withHeaders($this->authHeaders())
-            ->get(self::ENDPOINT, [
-                'ra'          => '10.0',
-                'dec'         => '10.0',
-                'before_time' => '2025-01-01T00:00:00Z', // strictly before 2030
-            ]);
-
-        $result->assertStatus(200);
-        $json = json_decode($result->getJSON(), true);
-        // The 2030 frame must not appear in the result
-        foreach ($json['data'] as $frame) {
-            $this->assertNotSame('2030-01-01T00:00:00Z', $frame['obs_time']);
-        }
-    }
-
-    // -------------------------------------------------------------------------
-    // Missing parameters → 400
-    // -------------------------------------------------------------------------
-
-    public function testMissingRaReturns400(): void
-    {
-        $result = $this->withHeaders($this->authHeaders())
-            ->get(self::ENDPOINT, [
-                'dec'         => '47.1952',
-                'before_time' => '2025-01-01T00:00:00Z',
-            ]);
-
-        $result->assertStatus(400);
-    }
-
-    public function testMissingDecReturns400(): void
-    {
-        $result = $this->withHeaders($this->authHeaders())
-            ->get(self::ENDPOINT, [
-                'ra'          => '202.4696',
-                'before_time' => '2025-01-01T00:00:00Z',
-            ]);
-
-        $result->assertStatus(400);
-    }
-
-    public function testMissingBeforeTimeReturns400(): void
-    {
-        $result = $this->withHeaders($this->authHeaders())
-            ->get(self::ENDPOINT, [
-                'ra'  => '202.4696',
-                'dec' => '47.1952',
-            ]);
-
-        $result->assertStatus(400);
-    }
-
-    // -------------------------------------------------------------------------
-    // Authentication
-    // -------------------------------------------------------------------------
-
-    public function testNoApiKeyReturns401(): void
-    {
-        $result = $this->get(self::ENDPOINT, [
-            'ra'          => '202.4696',
-            'dec'         => '47.1952',
-            'before_time' => '2025-01-01T00:00:00Z',
-        ]);
-
-        $result->assertStatus(401);
-    }
-
     // -------------------------------------------------------------------------
     // RA=0/360 seam and pole scaling regressions
     // -------------------------------------------------------------------------
@@ -253,16 +133,7 @@ final class FramesCoveringTest extends DatabaseTestCase
     {
         $this->createFrame(359.98, 10.0, 1.0, '2024-03-10 00:00:00');
 
-        $result = $this->withHeaders($this->authHeaders())
-            ->get(self::ENDPOINT, [
-                'ra'          => '0.02',
-                'dec'         => '10.0',
-                'before_time' => '2025-01-01T00:00:00Z',
-            ]);
-
-        $result->assertStatus(200);
-        $json = json_decode($result->getJSON(), true);
-        $this->assertNotEmpty($json['data'], 'Frame across the RA=0/360 seam must still be found.');
+        $this->assertNotEmpty($this->coveringIds(0.02, 10.0), 'Frame across the RA=0/360 seam must still be found.');
     }
 
     /**
@@ -274,15 +145,6 @@ final class FramesCoveringTest extends DatabaseTestCase
     {
         $this->createFrame(100.0, 89.5, 1.0, '2024-03-10 00:00:00');
 
-        $result = $this->withHeaders($this->authHeaders())
-            ->get(self::ENDPOINT, [
-                'ra'          => '110.0',
-                'dec'         => '89.5',
-                'before_time' => '2025-01-01T00:00:00Z',
-            ]);
-
-        $result->assertStatus(200);
-        $json = json_decode($result->getJSON(), true);
-        $this->assertNotEmpty($json['data'], 'Frame near the pole must still be found despite the large RA delta.');
+        $this->assertNotEmpty($this->coveringIds(110.0, 89.5), 'Frame near the pole must still be found despite the large RA delta.');
     }
 }

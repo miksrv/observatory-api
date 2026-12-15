@@ -120,69 +120,6 @@ final class SourceChartsTest extends DatabaseTestCase
     }
 
     // -------------------------------------------------------------------------
-    // GET /api/v1/sources/{id}/track
-    // -------------------------------------------------------------------------
-
-    public function testTrackReturns404ForUnknownSource(): void
-    {
-        $result = $this->withHeaders($this->authHeaders())
-            ->get('/api/v1/sources/does-not-exist/track');
-
-        $result->assertStatus(404);
-    }
-
-    public function testTrackReturnsEpochsInChronologicalOrderWithPositionsAndFilenames(): void
-    {
-        [$sourceId] = $this->createSourceWithEpochs(3);
-
-        $result = $this->withHeaders($this->authHeaders())
-            ->get("/api/v1/sources/{$sourceId}/track");
-
-        $result->assertStatus(200);
-        $json = json_decode($result->getJSON(), true);
-
-        $this->assertSame($sourceId, $json['source_id']);
-        $this->assertCount(3, $json['epochs']);
-
-        // Chronological order: epoch0 (16:00) before epoch1 (17:00) before epoch2 (18:00).
-        $this->assertStringEndsWith('_epoch0.fits', $json['epochs'][0]['filename']);
-        $this->assertStringEndsWith('_epoch2.fits', $json['epochs'][2]['filename']);
-
-        // Each epoch carries the position the object was actually detected
-        // at on that frame — not a single fixed source position — since a
-        // moving object's ra/dec differs epoch to epoch.
-        $this->assertSame(202.4696, $json['epochs'][0]['ra']);
-        $this->assertEqualsWithDelta(202.4896, $json['epochs'][2]['ra'], 1e-9);
-
-        $this->assertSame('Vesta_A807_FA', $json['epochs'][0]['object']);
-        $this->assertArrayHasKey('frame_id', $json['epochs'][0]);
-        $this->assertArrayHasKey('mag', $json['epochs'][0]);
-    }
-
-    public function testTrackReturnsEmptyEpochsForSourceWithNoObservations(): void
-    {
-        // A source row with zero source_observations rows is not expected
-        // in practice (see SourceModel docblock — a source is only ever
-        // created alongside its first observation), but the endpoint must
-        // still degrade gracefully rather than error.
-        $db       = \Config\Database::connect();
-        $sourceId = uniqid('', true);
-        $db->table('sources')->insert([
-            'id'                => $sourceId,
-            'catalog_name'      => 'Gaia DR3',
-            'catalog_id'        => 'Gaia DR3 999',
-            'observation_count' => 0,
-        ]);
-
-        $result = $this->withHeaders($this->authHeaders())
-            ->get("/api/v1/sources/{$sourceId}/track");
-
-        $result->assertStatus(200);
-        $json = json_decode($result->getJSON(), true);
-        $this->assertSame([], $json['epochs']);
-    }
-
-    // -------------------------------------------------------------------------
     // POST /api/v1/sources/{id}/chart
     // -------------------------------------------------------------------------
 
@@ -536,9 +473,17 @@ final class SourceChartsTest extends DatabaseTestCase
         $this->assertCount(3, $json['results'][$sourceIdA]);
         $this->assertCount(1, $json['results'][$sourceIdB]);
 
-        // Chronological order preserved, same as the single-source endpoint.
+        // Chronological order: epoch0 (16:00) before epoch2 (18:00).
         $this->assertStringEndsWith('_epoch0.fits', $json['results'][$sourceIdA][0]['filename']);
         $this->assertStringEndsWith('_epoch2.fits', $json['results'][$sourceIdA][2]['filename']);
+
+        // Each epoch carries the position the object was detected at on that frame (a moving
+        // object's ra/dec differs epoch to epoch), not one fixed source position.
+        $this->assertSame(202.4696, $json['results'][$sourceIdA][0]['ra']);
+        $this->assertEqualsWithDelta(202.4896, $json['results'][$sourceIdA][2]['ra'], 1e-9);
+        $this->assertSame('Vesta_A807_FA', $json['results'][$sourceIdA][0]['object']);
+        $this->assertArrayHasKey('frame_id', $json['results'][$sourceIdA][0]);
+        $this->assertArrayHasKey('mag', $json['results'][$sourceIdA][0]);
     }
 
     public function testTracksBatchResolvesUnknownOrMalformedIdsToEmptyEpochsWithoutFailingOthers(): void

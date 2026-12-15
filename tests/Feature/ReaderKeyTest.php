@@ -95,7 +95,7 @@ final class ReaderKeyTest extends DatabaseTestCase
     {
         $frameId = $this->createFrame();
 
-        foreach (['/api/v1/tasks', '/api/v1/settings', '/api/v1/frames/covering?ra=10&dec=20', '/api/v1/frames/' . $frameId . '/sources', '/api/v1/sources/near?ra=10&dec=20&radius_arcsec=5'] as $path) {
+        foreach (['/api/v1/tasks', '/api/v1/settings', '/api/v1/frames/' . $frameId . '/sources'] as $path) {
             $result = $this->asReader()->get($path);
             $result->assertStatus(403);
             $this->assertSame(['error' => 'Forbidden', 'details' => []], json_decode($result->getJSON(), true), $path);

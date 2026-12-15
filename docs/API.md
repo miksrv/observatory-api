@@ -124,8 +124,7 @@ All other errors use:
 |--------|------|-------------|
 | `POST` | `/frames` | Register a new FITS frame |
 | `GET` | `/frames` | List frames, filtered by object, date range, light frames; paged with `total` |
-| `GET` | `/frames/covering` | Frames covering a sky point |
-| `POST` | `/frames/covering/batch` | Batch version for multiple positions |
+| `POST` | `/frames/covering/batch` | Frames covering each of several sky points |
 | `GET` | `/frames/nearest-before` | Most recent frame of an object before a given time |
 | `GET` | `/frames/{id}` | A single frame's full stored record |
 | `GET` | `/frames/{id}/sources` | Sources currently linked to a frame, with per-frame values |
@@ -148,12 +147,10 @@ All other errors use:
 
 | Method | Path | Description |
 |--------|------|-------------|
-| `GET` | `/sources/near` | Cone search for sources |
 | `POST` | `/sources/near/batch` | Batch cone search over historical observations |
 | `GET` | `/sources/{id}/observations` | Observation history (light curve) for a source |
 | `GET` | `/sources/{id}/frames` | Frames containing a source |
-| `GET` | `/sources/{id}/track` | Per-epoch position track for a source |
-| `POST` | `/sources/tracks/batch` | Batch version of `.../track` for multiple sources |
+| `POST` | `/sources/tracks/batch` | Per-epoch position tracks of one or more sources |
 | `POST` | `/sources/{id}/chart` | Upload/replace a source's finder-chart PNG |
 | `GET` | `/sources/{id}/chart.png` | Fetch a source's stored finder-chart PNG |
 
@@ -333,9 +330,10 @@ The `id` is the same value in both cases when `filename` matches an existing row
 
 ---
 
-### GET /api/v1/frames/covering
+### POST /api/v1/frames/covering/batch
 
-Returns frames whose field of view covered a sky point, observed before a given time. A frame
+For each sky point, the frames whose field of view covered it, observed before a given time;
+one bounding-box query covers every position. A frame
 covers a point if the angular distance from its center `(ra_center, dec_center)` to the point is
 within the frame's **half-diagonal** — `fov_deg / 2 × sqrt(1 + (short/long)²)` from `width_px`/
 `height_px`, or `fov_deg / 2 × sqrt(2)` when the pixel dimensions are unknown. `fov_deg` is the
@@ -344,36 +342,6 @@ the frame's corners; the circumscribed circle errs toward "covered", the safe di
 check (see `SkyMath::coverageRadiusArcsec()`). See [Implementation Notes](#implementation-notes)
 for how the search works.
 
-| Parameter | Type | Required | Description |
-|-----------|------|----------|-------------|
-| `ra` | float | yes | Right ascension (degrees) |
-| `dec` | float | yes | Declination (degrees) |
-| `before_time` | ISO 8601 | yes | Strictly-before upper bound |
-
-**Response `200 OK`:**
-```json
-{
-  "data": [
-    {
-      "id": "38",
-      "filename": "frame_20240314_215512.fits",
-      "obs_time": "2024-03-14T21:55:12Z",
-      "ra_center": 202.470,
-      "dec_center": 47.195,
-      "fov_deg": 1.25
-    }
-  ]
-}
-```
-Returns `{"data": []}` when no prior coverage exists (also `frames` table empty).
-
-**Errors:** `400` missing/non-numeric `ra`/`dec`, or unparseable `before_time`
-
----
-
-### POST /api/v1/frames/covering/batch
-
-Batch version of the above — one bounding-box query covers every position.
 
 **Required fields:** `positions` (array of `{ra, dec}`), `before_time`.
 
@@ -391,8 +359,7 @@ Batch version of the above — one bounding-box query covers every position.
 ```
 </details>
 
-**Response `200 OK`** — object keyed by position index (as a string), same shape as `covering`'s
-`data` entries:
+**Response `200 OK`** — object keyed by position index (as a string):
 ```json
 {
   "results": {
@@ -990,45 +957,10 @@ the pipeline itself; served for a future consumer such as the observatory websit
 
 ---
 
-### GET /api/v1/sources/near
-
-Cone search for sources in the catalog near a sky position. Positions come from each source's
-nearest matching row in `source_observations` (`sources` itself has no static `ra`/`dec`).
-
-| Parameter | Type | Required | Description |
-|-----------|------|----------|-------------|
-| `ra` | float | yes | Right ascension (degrees) |
-| `dec` | float | yes | Declination (degrees) |
-| `radius_arcsec` | float | yes | Search radius (arcseconds) |
-
-**Response `200 OK`** — nearest first:
-```json
-{
-  "data": [
-    {
-      "id": "6612f8a5e3b9c9.12345678",
-      "ra": 202.4612,
-      "dec": 47.1819,
-      "catalog_name": "Gaia DR3",
-      "catalog_id": "Gaia DR3 1234567890123456789",
-      "object_type": "STAR",
-      "observation_count": 15,
-      "last_observed_at": "2024-03-14T21:55:12Z"
-    }
-  ]
-}
-```
-Returns `{"data": []}` when no sources found.
-
-**Errors:** `400` missing/non-numeric `ra`, `dec`, or `radius_arcsec`
-
----
-
 ### POST /api/v1/sources/near/batch
 
-Batch cone search for multiple positions — reduces O(N) API calls to O(1). Unlike
-`GET /sources/near`, this searches raw **historical observations** (not deduplicated by source),
-so the pipeline can compare a newly-detected point against everything previously seen at that
+Batch cone search for multiple positions — reduces O(N) API calls to O(1). It searches raw
+**historical observations** (not deduplicated by source), so the pipeline can compare a newly-detected point against everything previously seen at that
 position for anomaly detection.
 
 **Required fields:** `positions`, `radius_arcsec`. **Optional:** `before_time` (restricts to
@@ -1084,8 +1016,7 @@ observation, **not** a catalog/source record:
 `source_observations` has no filter column of its own, so `SourcesController::nearBatch()` resolves
 it with a `LEFT JOIN frames` on `frame_id`. Added for the observatory-pipeline's
 `modules/anomaly_detector.py`, which restricts its historical Δmag comparison to same-filter
-detections only (comparing across filters is a color-term artifact, not real variability). Not
-present on `GET /sources/near`'s response — that endpoint predates this field.
+detections only (comparing across filters is a color-term artifact, not real variability).
 
 `{"positions": []}` → `{"results": {}}`.
 
@@ -1161,43 +1092,12 @@ All frames that contain a specific source, oldest first.
 
 ---
 
-### GET /api/v1/sources/{id}/track
-
-Full chronological position track for a source — one entry per frame it was detected on, each
-with the (RA, Dec) it was *actually* detected at on that frame (`source_observations.ra/dec` — a
-moving object's position differs epoch to epoch, unlike the fixed catalog position). Used by
-observatory-pipeline's `modules/finder_chart.py` to build a source's finder/discovery chart. Kept
-separate from `GET /sources/{id}/observations` so that endpoint's light-curve consumers are
-unaffected.
-
-**Response `200 OK`** — ordered chronologically, oldest first:
-```json
-{
-  "source_id": "6612f8a5e3b9c9.12345678",
-  "epochs": [
-    {
-      "frame_id": "6612f7b2a1234.87654321",
-      "filename": "Vesta_A807_FA_Light_L_60_2021-03-14T16-54-55.fits",
-      "object": "Vesta_A807_FA",
-      "obs_time": "2021-03-14T16:54:55Z",
-      "ra": 123.461,
-      "dec": 45.682,
-      "mag": 8.1
-    }
-  ]
-}
-```
-Returns `{"epochs": []}` when the source has no observations.
-
-**Errors:** `404` source not found
-
----
-
 ### POST /api/v1/sources/tracks/batch
 
-Batch version of `GET /sources/{id}/track` for multiple sources in one round trip — lets
-`modules/finder_chart.py` fetch every anomaly's source track for a frame at once instead of one
-`GET` per `source_id`.
+Full chronological position track of one or more sources: one entry per frame a source was
+detected on, each with the (RA, Dec) it was *actually* detected at on that frame
+(`source_observations.ra/dec` — a moving object's position differs epoch to epoch). Used by
+`modules/finder_chart.py` to fetch every anomaly's source track for a frame in one round trip.
 
 **Request body:**
 ```json
@@ -1228,7 +1128,7 @@ Store the finder-chart image for a source, fully replacing any previous chart of
 `source_charts`'s schema in docs/DATABASE.md: unique on `(source_id, style)`, not on `source_id`
 alone), since `modules/anomaly_detector.py` can classify a source with more than one anomaly_type
 over its lifetime. The pipeline always regenerates the whole image from the source's current track
-(`GET .../track`) rather than patching an existing file. The request body is the **raw image
+(`POST /sources/tracks/batch`) rather than patching an existing file. The request body is the **raw image
 bytes** — not JSON, not multipart — since the body is entirely consumed by the image; `style` and
 `frame_count` travel as query parameters instead.
 
@@ -1557,7 +1457,7 @@ after its spelling with the most frames over the requested nights).
 ## Implementation Notes
 
 **Cone search / sky-coverage math** lives in `app/Libraries/SkyMath.php`, shared by every
-endpoint above that searches by sky position (`sources/near*`, `frames/covering*`). Each does a
+endpoint above that searches by sky position (`sources/near/batch`, `frames/covering/batch`). Each does a
 cheap bounding-box pre-filter on an indexed column (fast, uses the index), then an exact
 `haversineArcsec()` filter in PHP. The bounding box itself accounts for two things a naive
 `ra BETWEEN ra-Δ AND ra+Δ` gets wrong:

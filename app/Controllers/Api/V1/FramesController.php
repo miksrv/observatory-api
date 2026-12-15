@@ -641,128 +641,6 @@ class FramesController extends BaseApiController
     }
 
     /**
-     * GET /api/v1/frames/covering
-     *
-     * Return frames whose field of view covered a given sky point before a given time.
-     *
-     * Query parameters:
-     *   ra           float   Right ascension of the query point (decimal degrees)
-     *   dec          float   Declination of the query point (decimal degrees)
-     *   before_time  string  ISO 8601 upper bound (strictly before)
-     */
-    public function covering(): ResponseInterface
-    {
-        $ra         = $this->request->getGet('ra');
-        $dec        = $this->request->getGet('dec');
-        $beforeTime = $this->request->getGet('before_time');
-
-        // ----------------------------------------------------------------
-        // Validate required parameters
-        // ----------------------------------------------------------------
-        if ($ra === null || $ra === '') {
-            return $this->respondError(400, 'Missing required parameter: ra');
-        }
-
-        if ($dec === null || $dec === '') {
-            return $this->respondError(400, 'Missing required parameter: dec');
-        }
-
-        if ($beforeTime === null || $beforeTime === '') {
-            return $this->respondError(400, 'Missing required parameter: before_time');
-        }
-
-        if (! is_numeric($ra)) {
-            return $this->respondError(400, 'Invalid parameter: ra must be numeric');
-        }
-
-        if (! is_numeric($dec)) {
-            return $this->respondError(400, 'Invalid parameter: dec must be numeric');
-        }
-
-        $ra  = (float) $ra;
-        $dec = (float) $dec;
-
-        // ----------------------------------------------------------------
-        // Parse before_time — accept ISO 8601 and convert to MySQL DATETIME
-        // ----------------------------------------------------------------
-        $beforeTimestamp = strtotime($beforeTime);
-
-        if ($beforeTimestamp === false) {
-            return $this->respondError(400, 'Invalid parameter: before_time must be a valid ISO 8601 datetime');
-        }
-
-        $beforeMysql = date('Y-m-d H:i:s', $beforeTimestamp);
-
-        // ----------------------------------------------------------------
-        // Bounding-box pre-filter. The margin is the widest fov_deg on
-        // record — deliberately wider than any single frame needs (a frame's
-        // coverage radius is at most fov_deg * sqrt(2) / 2), since Haversine
-        // below trims it to each frame's exact coverage circle. The margin is
-        // declination-scaled and split across the RA=0/360 seam (SkyMath) so
-        // real coverage near the poles or the seam is never silently dropped
-        // by the pre-filter.
-        // ----------------------------------------------------------------
-        $db        = \Config\Database::connect();
-        $maxFovDeg = (float) ($db->query('SELECT MAX(fov_deg) AS max_fov FROM frames')->getRow()->max_fov ?? 0.0);
-
-        if ($maxFovDeg <= 0.0) {
-            // Empty frames table — nothing can possibly cover the point.
-            return $this->respondOk(['data' => []]);
-        }
-
-        $raRanges = SkyMath::raRanges($ra, SkyMath::raMargin($dec, $maxFovDeg));
-
-        $raClauses = [];
-        $params    = [$beforeMysql];
-
-        foreach ($raRanges as [$min, $max]) {
-            $raClauses[] = 'ra_center BETWEEN ? AND ?';
-            $params[]    = $min;
-            $params[]    = $max;
-        }
-
-        $sql = 'SELECT id, filename, obs_time, ra_center, dec_center, fov_deg, width_px, height_px
-                   FROM frames
-                  WHERE obs_time < ?
-                    AND (' . implode(' OR ', $raClauses) . ')
-                    AND dec_center BETWEEN ? AND ?';
-        $params[] = $dec - $maxFovDeg;
-        $params[] = $dec + $maxFovDeg;
-
-        $candidates = $db->query($sql, $params)->getResultObject();
-
-        // ----------------------------------------------------------------
-        // Haversine precision filter: keep only frames that truly cover the
-        // query point — angular distance from the frame centre within the
-        // frame's half-diagonal (SkyMath::coverageRadiusArcsec), not within
-        // fov_deg / 2, which misses every corner of a rectangular frame.
-        // ----------------------------------------------------------------
-        $results = [];
-
-        foreach ($candidates as $frame) {
-            $distArcsec    = SkyMath::haversineArcsec($ra, $dec, (float) $frame->ra_center, (float) $frame->dec_center);
-            $radiusArcsec  = SkyMath::coverageRadiusArcsec(
-                (float) $frame->fov_deg,
-                $frame->width_px !== null ? (int) $frame->width_px : null,
-                $frame->height_px !== null ? (int) $frame->height_px : null,
-            );
-
-            if ($distArcsec <= $radiusArcsec) {
-                $results[] = [
-                    'id'         => (string) $frame->id,
-                    'filename'   => $frame->filename,
-                    'obs_time'   => gmdate('Y-m-d\TH:i:s\Z', strtotime($frame->obs_time)),
-                    'ra_center'  => (float) $frame->ra_center,
-                    'dec_center' => (float) $frame->dec_center,
-                    'fov_deg'    => (float) $frame->fov_deg,
-                ];
-            }
-        }
-
-        return $this->respondOk(['data' => $results]);
-    }
-
-    /**
      * POST /api/v1/frames/covering/batch
      *
      * Batch lookup for frames covering multiple sky positions.
@@ -928,7 +806,7 @@ class FramesController extends BaseApiController
      * exact sky position (nothing expected there yet) next to a crop of the
      * frame the source was actually detected on. The pipeline has no direct
      * database access (see CLAUDE.md) — this is the one query it needs that
-     * `GET /frames/covering` doesn't already answer, since that one is a
+     * `POST /frames/covering/batch` doesn't already answer, since that one is a
      * spatial "was this position ever imaged" check, not "what's the most
      * recent frame of this object".
      */

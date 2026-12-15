@@ -239,19 +239,6 @@ class SourceModel extends BaseModel
     }
 
     /**
-     * Cone search: all known sources within a radius of given coordinates,
-     * nearest-first. Positions come from each source's nearest matching
-     * observation (see SourceObservationModel::coneSearchDistinctSources()),
-     * since `sources` itself has no static ra/dec anymore.
-     *
-     * @param float $ra           RA in degrees
-     * @param float $dec          Dec in degrees
-     * @param float $radiusArcsec Search radius in arcseconds
-     *
-     * @return array List of source records, each merged with its matched
-     *               ra/dec, e.g. [['id'=>, 'ra'=>, 'dec'=>, 'catalog_name'=>, ...]]
-     */
-    /**
      * Merge several fragmented `sources` rows into one freshly-created source.
      *
      * Exists for objects catalog-matching could never give a stable identity to across frames —
@@ -526,46 +513,5 @@ class SourceModel extends BaseModel
         if (count($charts) > 0) {
             $chartModel->whereIn('source_id', $sourceIds)->delete();
         }
-    }
-
-    public function coneSearch(float $ra, float $dec, float $radiusArcsec): array
-    {
-        $nearest = (new SourceObservationModel())->coneSearchDistinctSources($ra, $dec, $radiusArcsec);
-
-        if (empty($nearest)) {
-            return [];
-        }
-
-        $sourceRows = $this->whereIn('id', array_column($nearest, 'source_id'))->findAll();
-        $byId       = [];
-
-        foreach ($sourceRows as $row) {
-            $byId[$row['id']] = $row;
-        }
-
-        $results = [];
-
-        foreach ($nearest as $match) {
-            $row = $byId[$match['source_id']] ?? null;
-
-            // Defensive: source_observations.source_id has a FK to sources,
-            // so this should never actually be missing.
-            if ($row === null) {
-                continue;
-            }
-
-            $results[] = [
-                'id'                => $row['id'],
-                'ra'                => $match['ra'],
-                'dec'               => $match['dec'],
-                'catalog_name'      => $row['catalog_name'],
-                'catalog_id'        => $row['catalog_id'],
-                'object_type'       => $row['object_type'],
-                'observation_count' => (int) $row['observation_count'],
-                'last_observed_at'  => $row['last_observed_at'],
-            ];
-        }
-
-        return $results;
     }
 }

@@ -68,9 +68,7 @@ README.md's Architecture section for the full picture.
   its response (`docs/API.md` section on `POST /sources/near/batch`). observatory-pipeline's
   `anomaly_detector.py` needs this to restrict its Δmag comparison to same-filter epochs — a star's
   brightness in one filter isn't directly comparable to another (a color term, not real
-  variability). `GET /sources/near` (the older single-position endpoint, no longer called from the
-  pipeline) was intentionally left as-is rather than also joining `frames` for a field nothing
-  reads.
+  variability).
 - **`tasks`/`task_items` scope is authoritative on `task_items`, not on `tasks`' descriptive
   `scope_object`/`scope_date_from`/`scope_date_to` columns.** Those three exist only so a task
   list can be filtered/displayed without joining and aggregating `task_items` every time — never

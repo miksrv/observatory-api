@@ -26,14 +26,13 @@ $routes->group('api/v1', ['filter' => 'api_key'], static function (RouteCollecti
     // Frames
     //
     // Route ordering matters here: `(:segment)` matches any single path segment, so the literal
-    // routes below (covering, covering/batch, nearest-before, and bare `frames`) must all be
+    // routes below (covering/batch, nearest-before, and bare `frames`) must all be
     // registered before `frames/(:segment)` (show) — CI4 matches in registration order and takes
-    // the first match, so a wildcard registered first would swallow e.g. GET /frames/covering.
+    // the first match, so a wildcard registered first would swallow e.g. GET /frames/nearest-before.
     // Routes with a second segment (.../sources, .../anomalies) don't have this problem since
     // `frames/(:segment)` only ever matches exactly two segments total.
     $routes->post('frames', 'Api\V1\FramesController::create');
     $routes->get('frames', 'Api\V1\FramesController::index');
-    $routes->get('frames/covering', 'Api\V1\FramesController::covering');
     $routes->post('frames/covering/batch', 'Api\V1\FramesController::coveringBatch');
     $routes->get('frames/nearest-before', 'Api\V1\FramesController::nearestBefore');
     $routes->get('frames/(:segment)/sources', 'Api\V1\FramesController::sources/$1');
@@ -54,11 +53,9 @@ $routes->group('api/v1', ['filter' => 'api_key'], static function (RouteCollecti
     $routes->get('tasks/(:segment)/items/(:segment)/chart.png', 'Api\V1\TasksController::itemChart/$1/$2');
 
     // Sources
-    $routes->get('sources/near', 'Api\V1\SourcesController::near');
     $routes->post('sources/near/batch', 'Api\V1\SourcesController::nearBatch');
     $routes->get('sources/(:segment)/observations', 'Api\V1\SourcesController::observations/$1');
     $routes->get('sources/(:segment)/frames', 'Api\V1\SourcesController::frames/$1');
-    $routes->get('sources/(:segment)/track', 'Api\V1\SourcesController::track/$1');
     $routes->post('sources/tracks/batch', 'Api\V1\SourcesController::tracksBatch');
     $routes->post('sources/(:segment)/chart', 'Api\V1\SourcesController::uploadChart/$1');
     $routes->get('sources/(:segment)/chart.png', 'Api\V1\SourcesController::chart/$1');

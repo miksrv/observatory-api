@@ -30,81 +30,6 @@ class SourcesController extends BaseApiController
     private const STATEMENT_TIMEOUT_ERRORS = [1969, 3024];
 
     /**
-     * GET /api/v1/sources/near
-     *
-     * Cone search for sources near a sky position.
-     * Uses a bounding-box pre-filter on indexed (ra, dec) columns in
-     * `source_observations` (the only table with per-epoch positions —
-     * `sources` has none of its own, see SourceModel), then applies the
-     * Haversine formula in PHP for precise distance filtering.
-     */
-    public function near(): ResponseInterface
-    {
-        $ra           = $this->request->getGet('ra');
-        $dec          = $this->request->getGet('dec');
-        $radiusArcsec = $this->request->getGet('radius_arcsec');
-
-        // ----------------------------------------------------------------
-        // Presence check — ra, dec, radius_arcsec are required
-        // ----------------------------------------------------------------
-        $missing = [];
-
-        if ($ra === null || $ra === '')           { $missing[] = 'ra'; }
-        if ($dec === null || $dec === '')         { $missing[] = 'dec'; }
-        if ($radiusArcsec === null || $radiusArcsec === '') { $missing[] = 'radius_arcsec'; }
-
-        if (! empty($missing)) {
-            return $this->respondError(400, 'Missing required query parameters', ['missing' => $missing]);
-        }
-
-        // ----------------------------------------------------------------
-        // Numeric type validation
-        // ----------------------------------------------------------------
-        if (! is_numeric($ra)) {
-            return $this->respondError(400, 'Invalid parameter: ra must be numeric');
-        }
-
-        if (! is_numeric($dec)) {
-            return $this->respondError(400, 'Invalid parameter: dec must be numeric');
-        }
-
-        if (! is_numeric($radiusArcsec)) {
-            return $this->respondError(400, 'Invalid parameter: radius_arcsec must be numeric');
-        }
-
-        $ra           = (float) $ra;
-        $dec          = (float) $dec;
-        $radiusArcsec = (float) $radiusArcsec;
-
-        // ----------------------------------------------------------------
-        // Cone search — bounding-box pre-filter (declination-scaled RA
-        // margin, RA=0/360 seam handled) then exact Haversine, both inside
-        // SourceModel so this logic lives in exactly one place.
-        // ----------------------------------------------------------------
-        $sourceModel = new SourceModel();
-        $matches     = $sourceModel->coneSearch($ra, $dec, $radiusArcsec);
-
-        $results = [];
-
-        foreach ($matches as $source) {
-            $results[] = [
-                'id'                => $source['id'],
-                'ra'                => (float) $source['ra'],
-                'dec'               => (float) $source['dec'],
-                'catalog_name'      => $source['catalog_name'],
-                'catalog_id'        => $source['catalog_id'],
-                'object_type'       => $source['object_type'],
-                'observation_count' => (int) $source['observation_count'],
-                'last_observed_at'  => $source['last_observed_at']
-                    ? gmdate('Y-m-d\TH:i:s\Z', strtotime($source['last_observed_at']))
-                    : null,
-            ];
-        }
-
-        return $this->respondOk(['data' => $results]);
-    }
-
-    /**
      * GET /api/v1/sources/{id}/observations
      *
      * Get the observation history (light curve data) for a specific source.
@@ -627,73 +552,10 @@ class SourcesController extends BaseApiController
     }
 
     /**
-     * GET /api/v1/sources/{id}/track
-     *
-     * Get the per-epoch position track for a source: every frame the source
-     * was observed on, chronologically, with the position it was actually
-     * detected at on that specific frame (source_observations.ra/dec — a
-     * moving object's position differs epoch to epoch) plus enough frame
-     * metadata (filename/object) for a caller with filesystem access to the
-     * observatory's FITS archive to locate the file locally.
-     *
-     * Used by observatory-pipeline's modules/finder_chart.py to build the
-     * per-source finder chart uploaded via POST /sources/{id}/chart. Kept as
-     * its own endpoint (rather than extending GET /sources/{id}/observations)
-     * so that existing light-curve consumers of that endpoint are unaffected.
-     */
-    public function track(string $id): ResponseInterface
-    {
-        $sourceModel = new SourceModel();
-        $source      = $sourceModel->find($id);
-
-        if ($source === null) {
-            return $this->respondError(404, 'Source not found', ['source_id' => $id]);
-        }
-
-        $observationModel = new SourceObservationModel();
-        // Ordered ASC by obs_time already — a track is chronological by
-        // definition, and finder_chart.py relies on that order for the
-        // motion-line/numbering on the track-chart style.
-        $observations = $observationModel->getObservationsForSource($id, null, null, 10000);
-
-        if (empty($observations)) {
-            return $this->respondOk(['source_id' => $id, 'epochs' => []]);
-        }
-
-        $frameModel = new FrameModel();
-        $framesById = [];
-        foreach ($frameModel->whereIn('id', array_column($observations, 'frame_id'))->findAll() as $frame) {
-            $framesById[$frame['id']] = $frame;
-        }
-
-        $epochs = [];
-        foreach ($observations as $obs) {
-            $frame = $framesById[$obs['frame_id']] ?? null;
-            if ($frame === null) {
-                // Defensive: source_observations.frame_id has a FK to
-                // frames, so this should never actually happen.
-                continue;
-            }
-
-            $epochs[] = [
-                'frame_id' => $obs['frame_id'],
-                'filename' => $frame['filename'],
-                'object'   => $frame['object'],
-                'obs_time' => gmdate('Y-m-d\TH:i:s\Z', strtotime($obs['obs_time'])),
-                'ra'       => (float) $obs['ra'],
-                'dec'      => (float) $obs['dec'],
-                'mag'      => $obs['mag'] !== null ? (float) $obs['mag'] : null,
-            ];
-        }
-
-        return $this->respondOk(['source_id' => $id, 'epochs' => $epochs]);
-    }
-
-    /**
      * POST /api/v1/sources/tracks/batch
      *
-     * Batch version of GET /sources/{id}/track — returns the per-epoch
-     * position track for MULTIPLE sources in a single request. Added so
+     * The per-epoch position track (every frame a source was observed on,
+     * chronologically, with its position there) for MULTIPLE sources in a single request. Added so
      * observatory-pipeline's modules/finder_chart.py can fetch every
      * anomaly's source track for a frame in one round trip instead of one
      * GET per source_id (see CLAUDE.md's finder_chart.py section).
@@ -792,7 +654,7 @@ class SourcesController extends BaseApiController
      * SourceChartModel's class docblock: one row per (source_id, style)
      * pair, not per source_id alone). observatory-pipeline's
      * modules/finder_chart.py always regenerates the whole image from the
-     * current track (see GET .../track) rather than patching an existing
+     * current track (see POST /sources/tracks/batch) rather than patching an existing
      * file, so this endpoint always fully overwrites within that one style.
      *
      * The request body is the raw image bytes — not JSON, not multipart —

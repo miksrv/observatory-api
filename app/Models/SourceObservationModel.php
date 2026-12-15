@@ -13,7 +13,7 @@ use App\Libraries\SkyMath;
  * Also the only table carrying per-epoch (ra, dec) for a source now that
  * `sources` no longer has its own ra/dec columns (see SourceModel docblock)
  * — so the positional-search methods below (used for dedup fallback and
- * the /sources/near endpoints) query this table directly.
+ * POST /sources/near/batch) query this table directly.
  */
 class SourceObservationModel extends BaseModel
 {
@@ -472,33 +472,6 @@ class SourceObservationModel extends BaseModel
         $matches = $this->matchesWithinRadius($ra, $dec, $radiusArcsec);
 
         return $matches[0]['source_id'] ?? null;
-    }
-
-    /**
-     * Cone search deduplicated to one (nearest) match per distinct source_id
-     * — the "which known sources are near this position" query used by
-     * SourceModel::coneSearch() / GET /sources/near. Unlike
-     * findNearestSourceId(), returns every distinct source within radius,
-     * not just the closest.
-     *
-     * @return array List of ['source_id', 'ra', 'dec', 'obs_time', 'distance_arcsec'],
-     *               nearest-first, one entry per source_id
-     */
-    public function coneSearchDistinctSources(float $ra, float $dec, float $radiusArcsec): array
-    {
-        $seen    = [];
-        $results = [];
-
-        foreach ($this->matchesWithinRadius($ra, $dec, $radiusArcsec) as $match) {
-            if (isset($seen[$match['source_id']])) {
-                continue;
-            }
-
-            $seen[$match['source_id']] = true;
-            $results[]                 = $match;
-        }
-
-        return $results;
     }
 
     /**
