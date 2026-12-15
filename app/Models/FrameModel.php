@@ -101,15 +101,15 @@ class FrameModel extends BaseModel
      * SourceModel::mergeSources()/purgeIfOrphaned(), which delete anomalies/
      * charts by hand — see that model's docblocks for why a source needs
      * that extra care and a frame doesn't):
-     *   1. Snapshot every source_id currently linked to this frame via
-     *      FrameSourceModel::getSourceIdsForFrame() — needed *before* the
-     *      delete below, since this frame's own frame_sources rows are
-     *      about to disappear.
-     *   2. Delete the `frames` row itself. `source_observations`,
-     *      `frame_sources`, and `anomalies` all carry `frame_id` foreign
-     *      keys with `ON DELETE CASCADE` (see the migrations), so deleting
-     *      the frame row cascades all three automatically — no need to
-     *      delete them by hand first.
+     *   1. Snapshot every source_id observed on this frame via
+     *      SourceObservationModel::getSourceIdsForFrame() — needed *before*
+     *      the delete below, since this frame's own observations are about
+     *      to disappear.
+     *   2. Delete the `frames` row itself. `source_observations` and
+     *      `anomalies` both carry `frame_id` foreign keys with
+     *      `ON DELETE CASCADE` (see the migrations), so deleting the frame
+     *      row cascades both automatically — no need to delete them by hand
+     *      first.
      *   3. For the snapshotted source_ids: SourceModel::purgeOrphaned() —
      *      the exact same helper FramesController::saveSources()'s
      *      reconciliation pass calls when a re-analysis stops detecting a
@@ -129,10 +129,9 @@ class FrameModel extends BaseModel
      */
     public function deleteWithDependents(string $frameId): array
     {
-        $frameSourceModel = new FrameSourceModel();
-        $sourceModel      = new SourceModel();
+        $sourceModel = new SourceModel();
 
-        $sourceIds = $frameSourceModel->getSourceIdsForFrame($frameId);
+        $sourceIds = (new SourceObservationModel())->getSourceIdsForFrame($frameId);
         $filename  = $this->find($frameId)['filename'] ?? null;
 
         $this->db->transStart();

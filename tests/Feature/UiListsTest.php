@@ -25,7 +25,7 @@ final class UiListsTest extends DatabaseTestCase
         parent::setUp();
         $this->signInToUi();
 
-        foreach (['anomalies', 'source_charts', 'task_items', 'tasks', 'source_observations', 'frame_sources', 'sources', 'frames'] as $table) {
+        foreach (['anomalies', 'source_charts', 'task_items', 'tasks', 'source_observations', 'sources', 'frames'] as $table) {
             $this->db()->query("DELETE FROM {$table}");
         }
     }

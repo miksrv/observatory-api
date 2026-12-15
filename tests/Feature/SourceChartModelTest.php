@@ -20,7 +20,6 @@ final class SourceChartModelTest extends DatabaseTestCase
         $db = $this->db();
         $db->query('DELETE FROM source_charts');
         $db->query('DELETE FROM anomalies');
-        $db->query('DELETE FROM frame_sources');
         $db->query('DELETE FROM source_observations');
         $db->query('DELETE FROM sources');
     }

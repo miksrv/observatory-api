@@ -48,7 +48,6 @@ final class DeleteFrameTaskTest extends DatabaseTestCase
         $db->query('DELETE FROM tasks');
         $db->query('DELETE FROM source_charts');
         $db->query('DELETE FROM anomalies');
-        $db->query('DELETE FROM frame_sources');
         $db->query('DELETE FROM source_observations');
         $db->query('DELETE FROM sources');
         $db->query('DELETE FROM frames');
@@ -78,8 +77,7 @@ final class DeleteFrameTaskTest extends DatabaseTestCase
     }
 
     /**
-     * Insert a `sources` row plus one `source_observations` + `frame_sources` pair linking
-     * it to the given frame.
+     * Insert one `source_observations` row placing the source on the given frame.
      */
     private function linkSourceToFrame(string $sourceId, string $frameId, float $ra, float $dec, string $obsTime): void
     {
@@ -93,12 +91,6 @@ final class DeleteFrameTaskTest extends DatabaseTestCase
             'dec'       => $dec,
             'mag'       => 15.2,
             'obs_time'  => $obsTime,
-        ]);
-
-        $db->table('frame_sources')->insert([
-            'id'        => uniqid('', true),
-            'frame_id'  => $frameId,
-            'source_id' => $sourceId,
         ]);
     }
 
@@ -208,7 +200,6 @@ final class DeleteFrameTaskTest extends DatabaseTestCase
 
         // Everything that only made sense in relation to it cascaded away.
         $this->assertSame(0, $db->table('source_observations')->where('frame_id', $frameId)->countAllResults());
-        $this->assertSame(0, $db->table('frame_sources')->where('frame_id', $frameId)->countAllResults());
         $this->assertSame(0, $db->table('anomalies')->where('id', $anomalyId)->countAllResults());
 
         // The source had zero observations left anywhere -> purged outright.
@@ -246,11 +237,9 @@ final class DeleteFrameTaskTest extends DatabaseTestCase
         // The source itself survives — it still has an observation on the surviving frame.
         $this->assertSame(1, $db->table('sources')->where('id', $sourceId)->countAllResults());
 
-        // Only the deleted frame's own observation/link disappeared.
+        // Only the deleted frame's own observation disappeared.
         $this->assertSame(0, $db->table('source_observations')->where('frame_id', $frameToDelete)->countAllResults());
         $this->assertSame(1, $db->table('source_observations')->where('frame_id', $frameSurviving)->countAllResults());
-        $this->assertSame(0, $db->table('frame_sources')->where('frame_id', $frameToDelete)->countAllResults());
-        $this->assertSame(1, $db->table('frame_sources')->where('frame_id', $frameSurviving)->countAllResults());
 
         // The surviving frame's own observation is completely untouched.
         $survivingObs = $db->table('source_observations')->where('frame_id', $frameSurviving)->get()->getRowArray();

@@ -13,7 +13,7 @@ use App\Libraries\SkyMath;
  * Also the only table carrying per-epoch (ra, dec) for a source now that
  * `sources` no longer has its own ra/dec columns (see SourceModel docblock)
  * — so the positional-search methods below (used for dedup fallback and
- * the /sources/near endpoints) query this table directly.
+ * POST /sources/near/batch) query this table directly.
  */
 class SourceObservationModel extends BaseModel
 {
@@ -42,6 +42,7 @@ class SourceObservationModel extends BaseModel
         'saturated',
         'near_edge',
         'from_subtraction',
+        'forced',
         'obs_time',
     ];
 
@@ -181,6 +182,41 @@ class SourceObservationModel extends BaseModel
         }
 
         return $existing;
+    }
+
+    /**
+     * Every source observed on this frame (served by uk_srcobs_frame_source).
+     *
+     * @return string[]
+     */
+    public function getSourceIdsForFrame(string $frameId): array
+    {
+        return array_column(
+            $this->db->table($this->table)->select('source_id')->where('frame_id', $frameId)
+                ->get()->getResultArray(),
+            'source_id',
+        );
+    }
+
+    /**
+     * Every frame these sources were observed on (served by idx_srcobs_lightcurve).
+     *
+     * @param string[] $sourceIds
+     *
+     * @return string[]
+     */
+    public function getFrameIdsForSources(array $sourceIds): array
+    {
+        if ($sourceIds === []) {
+            return [];
+        }
+
+        return array_column(
+            $this->db->table($this->table)->distinct()->select('frame_id')
+                ->whereIn('source_id', array_values($sourceIds))
+                ->get()->getResultArray(),
+            'frame_id',
+        );
     }
 
     /**
@@ -436,33 +472,6 @@ class SourceObservationModel extends BaseModel
         $matches = $this->matchesWithinRadius($ra, $dec, $radiusArcsec);
 
         return $matches[0]['source_id'] ?? null;
-    }
-
-    /**
-     * Cone search deduplicated to one (nearest) match per distinct source_id
-     * — the "which known sources are near this position" query used by
-     * SourceModel::coneSearch() / GET /sources/near. Unlike
-     * findNearestSourceId(), returns every distinct source within radius,
-     * not just the closest.
-     *
-     * @return array List of ['source_id', 'ra', 'dec', 'obs_time', 'distance_arcsec'],
-     *               nearest-first, one entry per source_id
-     */
-    public function coneSearchDistinctSources(float $ra, float $dec, float $radiusArcsec): array
-    {
-        $seen    = [];
-        $results = [];
-
-        foreach ($this->matchesWithinRadius($ra, $dec, $radiusArcsec) as $match) {
-            if (isset($seen[$match['source_id']])) {
-                continue;
-            }
-
-            $seen[$match['source_id']] = true;
-            $results[]                 = $match;
-        }
-
-        return $results;
     }
 
     /**

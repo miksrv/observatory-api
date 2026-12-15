@@ -198,6 +198,28 @@ class SourceModel extends BaseModel
     }
 
     /**
+     * Recompute observation_count/first_observed_at/last_observed_at from `source_observations`
+     * for these sources, set-wise (one UPDATE per chunk, read on idx_srcobs_lightcurve). A source
+     * with no observation left is not touched: purge it with purgeOrphaned() first.
+     *
+     * @param string[] $sourceIds
+     */
+    public function recomputeObservationStats(array $sourceIds): void
+    {
+        foreach (array_chunk(array_values(array_unique($sourceIds)), self::BULK_CHUNK) as $chunk) {
+            $in = implode(', ', array_map(fn (string $id): string => $this->db->escape($id), $chunk));
+
+            $this->db->query(
+                'UPDATE sources s JOIN ('
+                . ' SELECT source_id, COUNT(*) AS cnt, MIN(obs_time) AS first_t, MAX(obs_time) AS last_t'
+                . " FROM source_observations WHERE source_id IN ({$in}) GROUP BY source_id"
+                . ') o ON o.source_id = s.id'
+                . ' SET s.observation_count = o.cnt, s.first_observed_at = o.first_t, s.last_observed_at = o.last_t'
+            );
+        }
+    }
+
+    /**
      * Positional dedup fallback for sources with no catalog identity at
      * all (catalog_name/catalog_id both null) — position is the only
      * signal available for those. Delegates to SourceObservationModel
@@ -217,19 +239,6 @@ class SourceModel extends BaseModel
     }
 
     /**
-     * Cone search: all known sources within a radius of given coordinates,
-     * nearest-first. Positions come from each source's nearest matching
-     * observation (see SourceObservationModel::coneSearchDistinctSources()),
-     * since `sources` itself has no static ra/dec anymore.
-     *
-     * @param float $ra           RA in degrees
-     * @param float $dec          Dec in degrees
-     * @param float $radiusArcsec Search radius in arcseconds
-     *
-     * @return array List of source records, each merged with its matched
-     *               ra/dec, e.g. [['id'=>, 'ra'=>, 'dec'=>, 'catalog_name'=>, ...]]
-     */
-    /**
      * Merge several fragmented `sources` rows into one freshly-created source.
      *
      * Exists for objects catalog-matching could never give a stable identity to across frames —
@@ -247,8 +256,8 @@ class SourceModel extends BaseModel
      *      reused as a "winner", so every input source is treated identically below (no special
      *      case for "the row that already had rows attached to it").
      *   2. For each input source: re-point (UPDATE, not copy-then-delete) its
-     *      `source_observations` and `frame_sources` rows onto the target id, and delete its
-     *      `anomalies` rows outright (not reassign — see below).
+     *      `source_observations` rows onto the target id, and delete its `anomalies` rows
+     *      outright (not reassign — see below).
      *   3. Delete every chart (DB row + PNG file) for the target AND every input source — a
      *      merged source's finder chart is stale the instant its track gains new epochs, and
      *      `source_charts.source_id` carries a UNIQUE key, so a raw reassignment onto the target
@@ -297,8 +306,7 @@ class SourceModel extends BaseModel
 
         $sourceIds = $foundIds; // ignore any stale/unknown ids rather than failing the whole merge
 
-        $frameSourceModel = new FrameSourceModel();
-        $obsModel         = new SourceObservationModel();
+        $obsModel = new SourceObservationModel();
 
         $this->db->transStart();
 
@@ -311,21 +319,11 @@ class SourceModel extends BaseModel
                 'object_type'  => null,
             ]);
 
-            $touchedFrameIds = [];
+            // The frames the merge touches, for the caller's DETECT_ANOMALIES advice.
+            $touchedFrameIds = $obsModel->getFrameIdsForSources($sourceIds);
 
             foreach ($sourceIds as $oldId) {
-                // Step 2a — frame_sources: re-link via the existing idempotent helper (guards the
-                // uk_frame_source unique key if two inputs both touched the same frame_id), then
-                // drop the old rows explicitly rather than relying on the FK cascade to do it
-                // before step 4 — at this point in the loop the cascade would be a no-op anyway
-                // once the rows are gone, but doing it here keeps this step and step 2b symmetrical.
-                foreach ($frameSourceModel->getFrameIdsForSource($oldId) as $frameId) {
-                    $frameSourceModel->linkSourceToFrame($frameId, $targetId);
-                    $touchedFrameIds[$frameId] = true;
-                }
-                $frameSourceModel->where('source_id', $oldId)->delete();
-
-                // Step 2b — source_observations: re-point in place. `source_observations` carries
+                // Step 2 — source_observations: re-point in place. `source_observations` carries
                 // its own uk_srcobs_frame_source UNIQUE(frame_id, source_id) — added specifically
                 // to stop a duplicate detection on one frame from ever being stored as two rows
                 // again (see that migration's own comment for the real incident this closes). If
@@ -336,7 +334,7 @@ class SourceModel extends BaseModel
                 $obsModel->where('source_id', $oldId)->set('source_id', $targetId)->update();
             }
 
-            // Step 2c/3/4 — anomalies (deleted outright, never reassigned — see docblock above),
+            // Step 3/4 — anomalies (deleted outright, never reassigned — see docblock above),
             // charts (DB row + on-disk file), and the now-empty input `sources` rows themselves.
             // Shared with FramesController::saveSources()'s reconciliation pass, which purges a
             // source the same way once a re-analysis leaves it with zero observations anywhere.
@@ -377,7 +375,7 @@ class SourceModel extends BaseModel
 
         return [
             'target_id'    => $targetId,
-            'frame_ids'    => array_keys($touchedFrameIds),
+            'frame_ids'    => $touchedFrameIds,
             'merged_count' => count($sourceIds),
             'missing_ids'  => $missingIds,
         ];
@@ -459,7 +457,7 @@ class SourceModel extends BaseModel
      *
      * Callers must have already moved off (or otherwise accounted for)
      * anything about these sources that SHOULD survive — mergeSources()
-     * re-points `source_observations`/`frame_sources` onto its new target
+     * re-points `source_observations` onto its new target
      * before calling this, and purgeIfOrphaned() only calls this once a
      * source has zero `source_observations` left anywhere.
      *
@@ -515,46 +513,5 @@ class SourceModel extends BaseModel
         if (count($charts) > 0) {
             $chartModel->whereIn('source_id', $sourceIds)->delete();
         }
-    }
-
-    public function coneSearch(float $ra, float $dec, float $radiusArcsec): array
-    {
-        $nearest = (new SourceObservationModel())->coneSearchDistinctSources($ra, $dec, $radiusArcsec);
-
-        if (empty($nearest)) {
-            return [];
-        }
-
-        $sourceRows = $this->whereIn('id', array_column($nearest, 'source_id'))->findAll();
-        $byId       = [];
-
-        foreach ($sourceRows as $row) {
-            $byId[$row['id']] = $row;
-        }
-
-        $results = [];
-
-        foreach ($nearest as $match) {
-            $row = $byId[$match['source_id']] ?? null;
-
-            // Defensive: source_observations.source_id has a FK to sources,
-            // so this should never actually be missing.
-            if ($row === null) {
-                continue;
-            }
-
-            $results[] = [
-                'id'                => $row['id'],
-                'ra'                => $match['ra'],
-                'dec'               => $match['dec'],
-                'catalog_name'      => $row['catalog_name'],
-                'catalog_id'        => $row['catalog_id'],
-                'object_type'       => $row['object_type'],
-                'observation_count' => (int) $row['observation_count'],
-                'last_observed_at'  => $row['last_observed_at'],
-            ];
-        }
-
-        return $results;
     }
 }

@@ -26,7 +26,7 @@ final class SaveSourcesBulkTest extends DatabaseTestCase
     {
         parent::setUp();
         $db = $this->db();
-        foreach (['source_charts', 'anomalies', 'frame_sources', 'source_observations', 'sources', 'frames'] as $table) {
+        foreach (['source_charts', 'anomalies', 'source_observations', 'sources', 'frames'] as $table) {
             $db->query("DELETE FROM {$table}");
         }
     }
@@ -123,7 +123,6 @@ final class SaveSourcesBulkTest extends DatabaseTestCase
 
         $db = $this->db();
         $this->assertSame(5000, $db->table('source_observations')->where('frame_id', $frameId)->countAllResults());
-        $this->assertSame(5000, $db->table('frame_sources')->where('frame_id', $frameId)->countAllResults());
         $this->assertSame(5000, $db->table('sources')->countAllResults());
         $this->assertSame(
             5000,
@@ -264,7 +263,7 @@ final class SaveSourcesBulkTest extends DatabaseTestCase
         $newSet  = $this->field(1200, 16.0, 'Gaia DR3 new ');
         $partial = array_slice($newSet, 0, self::CHUNK);
         (new FrameSourcesSaver($this->db(), $frameId, '2024-03-15 22:01:34'))->save($partial);
-        $this->assertSame(600 + self::CHUNK - 50, $this->db()->table('frame_sources')->where('frame_id', $frameId)->countAllResults(),
+        $this->assertSame(600 + self::CHUNK - 50, $this->db()->table('source_observations')->where('frame_id', $frameId)->countAllResults(),
             'Old set plus the partial new one (its 50 uncatalogued sources re-matched old ones by position).');
 
         $chartId = $oldIds[599];
@@ -276,15 +275,14 @@ final class SaveSourcesBulkTest extends DatabaseTestCase
 
         $db        = $this->db();
         $confirmed = array_values(array_unique($json['source_ids']));
-        $linked    = array_column($db->table('frame_sources')->select('source_id')->where('frame_id', $frameId)->get()->getResultArray(), 'source_id');
+        $observed  = array_column($db->table('source_observations')->select('source_id')->where('frame_id', $frameId)->get()->getResultArray(), 'source_id');
         sort($confirmed);
-        sort($linked);
-        $this->assertSame($confirmed, $linked);
-        $this->assertSame(count($confirmed), $db->table('source_observations')->where('frame_id', $frameId)->countAllResults());
+        sort($observed);
+        $this->assertSame($confirmed, $observed);
 
         // Old catalogued sources not re-matched are retracted; those only on this frame purged.
         $this->assertGreaterThan(0, $json['retracted_sources']);
-        $this->assertSame(100, $db->table('frame_sources')->where('frame_id', $other)->countAllResults(), 'The other frame keeps its links.');
+        $this->assertSame(100, $db->table('source_observations')->where('frame_id', $other)->countAllResults(), 'The other frame keeps its observations.');
         $this->assertNull($db->table('sources')->where('id', $chartId)->get()->getRowArray());
         $this->assertSame(0, $db->table('source_charts')->where('source_id', $chartId)->countAllResults());
         $this->assertFileDoesNotExist($chartFile);

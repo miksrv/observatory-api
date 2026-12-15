@@ -32,7 +32,6 @@ final class BatchTest extends DatabaseTestCase
     {
         $db = \Config\Database::connect();
         $db->query('DELETE FROM anomalies');
-        $db->query('DELETE FROM frame_sources');
         $db->query('DELETE FROM source_observations');
         $db->query('DELETE FROM sources');
         $db->query('DELETE FROM frames');
@@ -572,7 +571,7 @@ final class BatchTest extends DatabaseTestCase
         }
 
         $previousCap = \App\Controllers\Api\V1\SourcesController::$historyQueryMaxSec;
-        \App\Controllers\Api\V1\SourcesController::$historyQueryMaxSec = 0.05;
+        \App\Controllers\Api\V1\SourcesController::$historyQueryMaxSec = 0.01;
 
         try {
             $result = $this->withHeaders($this->authHeaders())->withBodyFormat('json')

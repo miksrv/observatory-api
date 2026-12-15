@@ -1,5 +1,19 @@
 # Changelog
 
+## 1.9.0
+
+### Minor Changes
+
+- Database: the `frame_sources` table is dropped (it repeated every `(frame_id, source_id)` pair of `source_observations`: 18.8 M rows, about 7 GB), and so are three `source_observations` indexes the composite ones already cover (`idx_srcobs_source`, `idx_srcobs_frame`, `idx_srcobs_time`, about 3–4 GB). No data is lost: a frame's sources, a source's frames, frame deletion and source merging now read `source_observations`. Migration `DropFrameSourcesAndRedundantIndexes`: run `php spark migrate` right after the deploy, with no pipeline task running (both changes are near-instant)
+- Sources: `source_observations.forced` stores whether a row is forced photometry at a catalog position rather than a detection; `POST /frames/{id}/sources` accepts `forced` and `GET /frames/{id}/sources` returns it (sent by observatory-pipeline 1.9.0). Migration `AddForcedToSourceObservations` (an instant column add): run `php spark migrate` right after the deploy — until then every `POST /frames/{id}/sources` fails and the pipeline re-queues its frames
+- Sources: `php spark observations:purge-forced` deletes the forced Gaia rows without a magnitude that pipelines before 1.8.2 wrote on every narrowband frame (an old forced row is recognised by `elongation = 1`), frame by frame in small transactions, then purges sources left with no observation and recomputes the rest's counts. A source with an anomaly, a review or a chart keeps all its rows. Run `--dry-run` first, and only while no pipeline task is running (stop the workers or let the queue drain)
+- API: `GET /sources/near`, `GET /frames/covering` and `GET /sources/{id}/track` are removed; the pipeline has used their batch versions for a long time and the website never called them
+
+### Patch Changes
+
+- /ui/charts: a chart's source position is looked up per listed chart instead of grouping every observation in the table on each page load and page count
+- Tests: the near/batch time-cap test uses a 10 ms cap, so a warm cache no longer lets the query finish in time
+
 ## 1.8.0
 
 ### Minor Changes

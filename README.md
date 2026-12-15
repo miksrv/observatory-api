@@ -228,8 +228,7 @@ Base URL: `/api/v1`
 | `POST` | `/frames` | Register a new FITS frame |
 | `POST` | `/frames/{id}/sources` | Save sources for a frame |
 | `POST` | `/frames/{id}/anomalies` | Save anomalies for a frame |
-| `GET` | `/frames/covering` | Frames covering a sky point |
-| `POST` | `/frames/covering/batch` | Batch version for multiple positions |
+| `POST` | `/frames/covering/batch` | Frames covering each of several sky points |
 | `GET` | `/frames` | List frames (object, dates, `light=1`, `view=compact`, paged with `total`) |
 | `GET` | `/frames/{id}` | A single frame's full record |
 
@@ -237,12 +236,10 @@ Base URL: `/api/v1`
 
 | Method | Path | Description |
 |--------|------|-------------|
-| `GET` | `/sources/near` | Cone search for sources |
 | `POST` | `/sources/near/batch` | Batch cone search over historical observations |
 | `GET` | `/sources/{id}/observations` | Observation history for a source |
 | `GET` | `/sources/{id}/frames` | Frames containing a source |
-| `GET` | `/sources/{id}/track` | Per-epoch position track for a source's finder chart |
-| `POST` | `/sources/tracks/batch` | Batch version of `.../track` for multiple sources |
+| `POST` | `/sources/tracks/batch` | Per-epoch position tracks of one or more sources |
 | `POST` | `/sources/{id}/chart` | Upload/replace a source's finder-chart PNG |
 | `GET` | `/sources/{id}/chart.png` | Fetch a source's stored finder-chart PNG |
 
@@ -280,7 +277,6 @@ except `settings` which uses a plain auto-increment `INT` PK.
 | `frames` | Metadata for each FITS frame |
 | `sources` | Catalog of unique celestial objects (matched by catalog identity, not position) |
 | `source_observations` | Photometric measurements per epoch (light curves + per-epoch positions) |
-| `frame_sources` | Many-to-many link between frames and sources |
 | `anomalies` | Classified anomalies per frame |
 | `source_charts` | Current finder-chart PNG metadata per source (image bytes live on disk) |
 | `settings` | Pipeline configuration parameters (key-value pairs, seeded with defaults) |
@@ -301,6 +297,11 @@ php spark pipeline:create <name> [--reader]
 
 # Hash a password for the web UI's ui.password
 php spark ui:password
+
+# Delete old forced Gaia photometry rows without a magnitude, frame by frame (count first;
+# only while no pipeline task is running)
+php spark observations:purge-forced --dry-run
+php spark observations:purge-forced [--frame <frame_id>] [--offset <frames>] [--limit <frames>]
 
 # Start the dev server
 php spark serve

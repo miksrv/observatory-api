@@ -26,13 +26,7 @@ CLI commands, see [`../README.md`](../README.md).
 │ fov_deg         │       │ obs_time            │       │ observation_count│
 │ object, filter  │       └─────────────────────┘       │ first/last_obs   │
 │ exptime, ...    │                                     └──────────────────┘
-└─────────────────┘                                              ▲
-        │                 ┌─────────────────┐                    │
-        └────────────────►│  frame_sources  │◄───────────────────┘
-                          ├─────────────────┤
-                          │ frame_id (FK)   │
-                          │ source_id (FK)  │
-                          └─────────────────┘
+└─────────────────┘
 
 ┌─────────────────┐       ┌──────────────────┐
 │    anomalies    │       │  source_charts   │
@@ -69,11 +63,11 @@ CLI commands, see [`../README.md`](../README.md).
 - One **source** = one celestial object, identified primarily by stable catalog identity
   (`catalog_name` + `catalog_id`). `sources` intentionally has **no `ra`/`dec` of its own** — a
   fixed position doesn't make sense for a catalog that also holds moving objects (MPC-matched
-  asteroids/comets). Per-epoch positions live in `source_observations`; `GET /sources/near` and
-  `GET /sources/{id}/observations` resolve a source's "current" position from its nearest/latest
-  observation row.
+  asteroids/comets). Per-epoch positions live in `source_observations`; `GET /sources/{id}/observations`
+  resolves a source's "current" position from its latest observation row.
 - One **source_observation** = one measurement of a source in one frame (the light-curve table).
-- One **frame** can contain many sources and vice versa, via `frame_sources`.
+- One **frame** can contain many sources and vice versa, via `source_observations` (one row per
+  frame and source).
 - **anomalies** link to a frame (cascade delete) and optionally to a source (`SET NULL` on
   delete — an anomaly's detection history outlives the source being removed from the catalog).
 - One **anomaly_reviews** row = the operator's "looked at it, nothing interesting" mark (with a
@@ -173,22 +167,16 @@ no catalog identity at all.
 | `flux`, `flux_err` | FLOAT NULL | Aperture flux (ADU) ± error |
 | `fwhm`, `snr`, `elongation` | FLOAT NULL | |
 | `saturated` | TINYINT(1) DEFAULT 0 | Mirrors observatory-pipeline's `astrometry.py` saturation flag — persisted so `anomaly_detector.py`'s saturated-artifact suppression rule can be reconstructed for this observation later, purely from stored data |
+| `near_edge` | TINYINT(1) DEFAULT 0 | Mirrors observatory-pipeline's edge flag, for the near-edge suppression rule |
+| `forced` | TINYINT(1) NOT NULL DEFAULT 0 | Forced photometry at a catalog position, not a detection (since 1.9.0; older rows 0) |
 | `from_subtraction` | TINYINT(1) DEFAULT 0 | Mirrors observatory-pipeline's `subtraction.py` `_from_subtraction` flag — persisted so `anomaly_detector.py`'s coverage-check bypass for subtraction candidates can be reconstructed later, purely from stored data |
 | `obs_time` | DATETIME NOT NULL | |
 | `created_at` | DATETIME | |
 
-**Indexes:** `source_id`, `frame_id`, `obs_time`, `(source_id, obs_time)`, `(ra, dec)`
-
-### `frame_sources` (Many-to-Many Link)
-
-| Column | Type | Notes |
-|--------|------|-------|
-| `id` | CHAR(24) PK | |
-| `frame_id` | CHAR(24) NOT NULL FK→frames.id, cascade | |
-| `source_id` | CHAR(24) NOT NULL FK→sources.id, cascade | |
-| `created_at` | DATETIME | |
-
-**Indexes:** `frame_id`, `source_id`, UNIQUE `(frame_id, source_id)`
+**Indexes:** `(source_id, obs_time)` (light curves, a source's frames; also serves the `source_id`
+foreign key), UNIQUE `(frame_id, source_id)` (a frame's sources; also serves the `frame_id` foreign
+key), `(ra, dec)` (cone searches). Single-column `source_id`/`frame_id`/`obs_time` indexes were
+dropped in 1.9.0: the composite ones cover them.
 
 ### `anomalies`
 

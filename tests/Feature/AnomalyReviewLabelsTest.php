@@ -25,7 +25,7 @@ final class AnomalyReviewLabelsTest extends DatabaseTestCase
         parent::setUp();
         $this->signInToUi();
 
-        foreach (['anomaly_reviews', 'source_charts', 'anomalies', 'frame_sources', 'source_observations', 'sources', 'frames'] as $table) {
+        foreach (['anomaly_reviews', 'source_charts', 'anomalies', 'source_observations', 'sources', 'frames'] as $table) {
             $this->db()->query("DELETE FROM {$table}");
         }
     }

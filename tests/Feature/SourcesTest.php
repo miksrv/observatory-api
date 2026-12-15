@@ -8,7 +8,7 @@ use CodeIgniter\Test\FeatureTestTrait;
 /**
  * Feature tests for:
  *   POST /api/v1/frames/{id}/sources
- *   GET  /api/v1/sources/near
+ *   POST /api/v1/sources/near/batch (seam and pole cases)
  *
  * @internal
  */
@@ -17,7 +17,7 @@ final class SourcesTest extends DatabaseTestCase
     use FeatureTestTrait;
 
     private const API_KEY       = 'your-secret-key-here';
-    private const ENDPOINT_NEAR = '/api/v1/sources/near';
+    private const ENDPOINT_NEAR_BATCH = '/api/v1/sources/near/batch';
 
     // -------------------------------------------------------------------------
     // Test lifecycle
@@ -34,7 +34,6 @@ final class SourcesTest extends DatabaseTestCase
         $db = \Config\Database::connect();
         $db->query('DELETE FROM source_charts');
         $db->query('DELETE FROM anomalies');
-        $db->query('DELETE FROM frame_sources');
         $db->query('DELETE FROM source_observations');
         $db->query('DELETE FROM sources');
         $db->query('DELETE FROM frames');
@@ -75,7 +74,7 @@ final class SourcesTest extends DatabaseTestCase
      * the source's id (string).
      *
      * `sources` no longer has ra/dec columns of its own (see SourceModel):
-     * GET /sources/near and /sources/{id}/observations now derive position
+     * POST /sources/near/batch and /sources/{id}/observations now derive position
      * from source_observations, so seeding just the `sources` row is not
      * enough to make those endpoints find anything.
      */
@@ -171,6 +170,27 @@ final class SourcesTest extends DatabaseTestCase
         }
         // All three sources are distinct — no accidental collisions.
         $this->assertCount(3, array_unique($json['source_ids']));
+    }
+
+    public function testForcedFlagIsStoredAndReturned(): void
+    {
+        $frameId = $this->createFrame();
+        $sources = $this->threeSources();
+        $sources[1]['forced'] = true;
+
+        $this->withHeaders($this->authHeaders())->withBodyFormat('json')
+            ->post($this->sourcesEndpoint($frameId), ['filename' => 'test.fits', 'sources' => $sources])
+            ->assertStatus(201);
+
+        $result = $this->withHeaders($this->authHeaders())->get($this->sourcesEndpoint($frameId));
+        $result->assertStatus(200);
+        $forcedByMag = [];
+        foreach (json_decode($result->getJSON(), true)['data'] as $row) {
+            $forcedByMag[sprintf('%.2f', $row['mag'])] = $row['forced'];
+        }
+        ksort($forcedByMag);
+
+        $this->assertSame(['13.80' => false, '14.23' => false, '15.10' => true], $forcedByMag);
     }
 
     public function testEmptySourcesArrayReturns201WithCountZero(): void
@@ -428,94 +448,7 @@ final class SourcesTest extends DatabaseTestCase
     }
 
     // -------------------------------------------------------------------------
-    // GET /api/v1/sources/near — happy paths
-    // -------------------------------------------------------------------------
-
-    public function testNearQueryReturnsSourcesWithinRadius(): void
-    {
-        // Create sources directly
-        $this->createSource(['ra' => 202.461, 'dec' => 47.182]);
-        $this->createSource(['ra' => 202.463, 'dec' => 47.184]);
-        $this->createSource(['ra' => 202.458, 'dec' => 47.179]);
-
-        // Query near the cluster — radius 60 arcsec
-        $result = $this->withHeaders($this->authHeaders())
-            ->get(self::ENDPOINT_NEAR, [
-                'ra'            => '202.461',
-                'dec'           => '47.182',
-                'radius_arcsec' => '60',
-            ]);
-
-        $result->assertStatus(200);
-        $json = json_decode($result->getJSON(), true);
-        $this->assertArrayHasKey('data', $json);
-        $this->assertNotEmpty($json['data']);
-    }
-
-    public function testNearQueryOutsideAllSourcesReturnsEmptyData(): void
-    {
-        $result = $this->withHeaders($this->authHeaders())
-            ->get(self::ENDPOINT_NEAR, [
-                'ra'            => '0.0001',   // Far from any test data
-                'dec'           => '0.0001',
-                'radius_arcsec' => '1',
-            ]);
-
-        $result->assertStatus(200);
-        $json = json_decode($result->getJSON(), true);
-        $this->assertSame([], $json['data']);
-    }
-
-    // -------------------------------------------------------------------------
-    // GET /api/v1/sources/near — missing parameters → 400
-    // -------------------------------------------------------------------------
-
-    public function testNearMissingRaReturns400(): void
-    {
-        $result = $this->withHeaders($this->authHeaders())
-            ->get(self::ENDPOINT_NEAR, [
-                'dec'           => '47.182',
-                'radius_arcsec' => '60',
-            ]);
-
-        $result->assertStatus(400);
-    }
-
-    public function testNearMissingDecReturns400(): void
-    {
-        $result = $this->withHeaders($this->authHeaders())
-            ->get(self::ENDPOINT_NEAR, [
-                'ra'            => '202.461',
-                'radius_arcsec' => '60',
-            ]);
-
-        $result->assertStatus(400);
-    }
-
-    public function testNearMissingRadiusArcsecReturns400(): void
-    {
-        $result = $this->withHeaders($this->authHeaders())
-            ->get(self::ENDPOINT_NEAR, [
-                'ra'  => '202.461',
-                'dec' => '47.182',
-            ]);
-
-        $result->assertStatus(400);
-    }
-
-    public function testNearNoApiKeyReturns401(): void
-    {
-        $result = $this->get(self::ENDPOINT_NEAR, [
-            'ra'            => '202.461',
-            'dec'           => '47.182',
-            'radius_arcsec' => '60',
-        ]);
-
-        $result->assertStatus(401);
-    }
-
-    // -------------------------------------------------------------------------
-    // GET /api/v1/sources/near — RA=0/360 seam and pole scaling regressions
+    // POST /api/v1/sources/near/batch — RA=0/360 seam and pole scaling regressions
     // -------------------------------------------------------------------------
 
     /**
@@ -527,16 +460,15 @@ final class SourcesTest extends DatabaseTestCase
     {
         $this->createSource(['ra' => 359.999, 'dec' => 10.0]);
 
-        $result = $this->withHeaders($this->authHeaders())
-            ->get(self::ENDPOINT_NEAR, [
-                'ra'            => '0.001',
-                'dec'           => '10.0',
-                'radius_arcsec' => '10',
+        $result = $this->withHeaders($this->authHeaders())->withBodyFormat('json')
+            ->post(self::ENDPOINT_NEAR_BATCH, [
+                'positions'     => [['ra' => 0.001, 'dec' => 10.0]],
+                'radius_arcsec' => 10.0,
             ]);
 
         $result->assertStatus(200);
         $json = json_decode($result->getJSON(), true);
-        $this->assertNotEmpty($json['data'], 'Source across the RA=0/360 seam must still be found.');
+        $this->assertNotEmpty($json['results']['0'], 'Source across the RA=0/360 seam must still be found.');
     }
 
     /**
@@ -551,16 +483,15 @@ final class SourcesTest extends DatabaseTestCase
         // a 10-degree RA difference, because cos(89.5°) ≈ 0.0087.
         $this->createSource(['ra' => 100.0, 'dec' => 89.5]);
 
-        $result = $this->withHeaders($this->authHeaders())
-            ->get(self::ENDPOINT_NEAR, [
-                'ra'            => '110.0',
-                'dec'           => '89.5',
-                'radius_arcsec' => '400',
+        $result = $this->withHeaders($this->authHeaders())->withBodyFormat('json')
+            ->post(self::ENDPOINT_NEAR_BATCH, [
+                'positions'     => [['ra' => 110.0, 'dec' => 89.5]],
+                'radius_arcsec' => 400.0,
             ]);
 
         $result->assertStatus(200);
         $json = json_decode($result->getJSON(), true);
-        $this->assertNotEmpty($json['data'], 'Source near the pole must still be found despite the large RA delta.');
+        $this->assertNotEmpty($json['results']['0'], 'Source near the pole must still be found despite the large RA delta.');
     }
 
     // -------------------------------------------------------------------------
@@ -651,7 +582,6 @@ final class SourcesTest extends DatabaseTestCase
         $db = \Config\Database::connect();
         $this->assertNull($db->table('sources')->where('id', $droppedSourceId)->get()->getRowArray());
         $this->assertNull($db->table('source_observations')->where('source_id', $droppedSourceId)->get()->getRowArray());
-        $this->assertNull($db->table('frame_sources')->where('source_id', $droppedSourceId)->get()->getRowArray());
     }
 
     /**
