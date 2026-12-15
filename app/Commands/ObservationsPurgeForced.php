@@ -25,6 +25,9 @@ use CodeIgniter\Database\BaseConnection;
  * observation counts. Safe to stop and run again: deleted rows no longer match. `--offset` and
  * `--limit` work through the archive in parts (frames in obs_time order; the [n/m] counter is
  * the position in that order).
+ *
+ * Run it with no pipeline task running: a source purged here while a worker saves or reads it
+ * loses that worker's new observation, anomaly or chart.
  */
 class ObservationsPurgeForced extends BaseCommand
 {
@@ -47,6 +50,14 @@ class ObservationsPurgeForced extends BaseCommand
     {
         // Options arrive in $params under their names (spark merges CLI::getOptions() into it).
         $options = array_filter($params, 'is_string', ARRAY_FILTER_USE_KEY);
+
+        // A bare word is a forgotten `--` (`dry-run` for `--dry-run`): ignoring it would run the
+        // real delete over every frame.
+        if (count($options) !== count($params)) {
+            CLI::error('Unexpected argument "' . implode(' ', array_diff_key($params, $options)) . "\". Usage: php spark {$this->usage}");
+
+            return;
+        }
 
         // A mistyped option must not widen a delete to the whole database: `--frame=abc` is stored
         // by CodeIgniter as an option named "frame=abc", and `--frame` alone has no value.

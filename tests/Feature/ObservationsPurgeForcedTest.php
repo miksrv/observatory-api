@@ -108,15 +108,15 @@ final class ObservationsPurgeForcedTest extends DatabaseTestCase
     }
 
     /**
-     * `--frame=x` (stored as an option named "frame=x") or `--frame` without a value must stop
-     * the command, not widen the delete to every frame.
+     * `--frame=x` (stored as an option named "frame=x"), `--frame` without a value or a bare
+     * `dry-run` (a forgotten `--`) must stop the command, not widen the delete to every frame.
      */
     public function testAMistypedOptionDeletesNothing(): void
     {
         $this->scene();
         $before = $this->db()->table('source_observations')->countAllResults();
 
-        foreach (['observations:purge-forced --frame=abc', 'observations:purge-forced --frame', 'observations:purge-forced --limit x'] as $call) {
+        foreach (['observations:purge-forced --frame=abc', 'observations:purge-forced --frame', 'observations:purge-forced --limit x', 'observations:purge-forced dry-run'] as $call) {
             command($call);
             $this->assertSame($before, $this->db()->table('source_observations')->countAllResults(), $call);
         }

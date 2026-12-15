@@ -7,7 +7,6 @@ use CodeIgniter\Test\FeatureTestTrait;
 
 /**
  * Feature tests for:
- *   GET  /api/v1/sources/{id}/track
  *   POST /api/v1/sources/{id}/chart
  *   GET  /api/v1/sources/{id}/chart.png
  *

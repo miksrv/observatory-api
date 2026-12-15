@@ -17,7 +17,8 @@ use CodeIgniter\Database\Migration;
  *    source_id and frame_id keep an index each: the two composite ones.
  *
  * DROP TABLE and DROP INDEX are in-place, near-instant changes. down() rebuilds both, which on
- * a full database copies 18 M rows.
+ * a full database copies 18 M rows in one statement: past the shared hosting's time limits, so
+ * roll production back from a backup instead.
  */
 class DropFrameSourcesAndRedundantIndexes extends Migration
 {

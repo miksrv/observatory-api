@@ -298,7 +298,8 @@ php spark pipeline:create <name> [--reader]
 # Hash a password for the web UI's ui.password
 php spark ui:password
 
-# Delete old forced Gaia photometry rows without a magnitude, frame by frame (count first)
+# Delete old forced Gaia photometry rows without a magnitude, frame by frame (count first;
+# only while no pipeline task is running)
 php spark observations:purge-forced --dry-run
 php spark observations:purge-forced [--frame <frame_id>] [--offset <frames>] [--limit <frames>]
 
