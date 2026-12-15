@@ -571,7 +571,7 @@ final class BatchTest extends DatabaseTestCase
         }
 
         $previousCap = \App\Controllers\Api\V1\SourcesController::$historyQueryMaxSec;
-        \App\Controllers\Api\V1\SourcesController::$historyQueryMaxSec = 0.05;
+        \App\Controllers\Api\V1\SourcesController::$historyQueryMaxSec = 0.01;
 
         try {
             $result = $this->withHeaders($this->authHeaders())->withBodyFormat('json')

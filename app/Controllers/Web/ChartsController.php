@@ -58,6 +58,13 @@ class ChartsController extends BaseWebController
             . " REPLACE(REPLACE(REPLACE(COALESCE(r.note, ''), '\\r', ' '), '\\n', ' '), '\\t', ' ')) SEPARATOR '\\n')"
             . ' FROM anomaly_reviews r WHERE r.source_id = source_charts.source_id)';
         db_connect()->query('SET SESSION group_concat_max_len = 1048576');
+        // The source's latest position: one lookup per listed chart on idx_srcobs_lightcurve
+        // (source_id, obs_time). A join on "latest row per source" grouped every observation in
+        // the table (18 M rows) on each page load and on the page count.
+        $latestObs = 'SELECT %s FROM source_observations so WHERE so.source_id = source_charts.source_id'
+            . ' ORDER BY so.obs_time DESC, so.id DESC LIMIT 1';
+        $latestRa  = '(' . sprintf($latestObs, 'so.ra') . ')';
+        $latestDec = '(' . sprintf($latestObs, 'so.`dec`') . ')';
 
         $list = new UiListQuery(
             [
@@ -78,20 +85,13 @@ class ChartsController extends BaseWebController
             ->select(
                 'source_charts.*, sources.catalog_name, sources.catalog_id, sources.object_type, '
                 . 'task_items.task_id AS task_id, task_items.filename AS item_filename, '
-                . 'latest_obs.ra AS src_ra, latest_obs.dec AS src_dec, '
+                . $latestRa . ' AS src_ra, ' . $latestDec . ' AS src_dec, '
                 . $anomalyCount . ' AS anomaly_count, ' . $openCount . ' AS open_count, '
                 . $reviews . ' AS reviews',
                 false
             )
             ->join('sources', 'sources.id = source_charts.source_id', 'left')
-            ->join('task_items', 'task_items.id = source_charts.task_item_id', 'left')
-            ->join(
-                '(SELECT so.source_id, so.ra, so.dec FROM source_observations so '
-                . 'INNER JOIN (SELECT source_id, MAX(id) AS max_id FROM source_observations GROUP BY source_id) latest '
-                . 'ON so.id = latest.max_id) latest_obs',
-                'latest_obs.source_id = source_charts.source_id',
-                'left'
-            );
+            ->join('task_items', 'task_items.id = source_charts.task_item_id', 'left');
 
         if ($sourceId !== '') {
             $model = $model->where('source_charts.source_id', $sourceId);
