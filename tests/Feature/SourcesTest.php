@@ -172,6 +172,27 @@ final class SourcesTest extends DatabaseTestCase
         $this->assertCount(3, array_unique($json['source_ids']));
     }
 
+    public function testForcedFlagIsStoredAndReturned(): void
+    {
+        $frameId = $this->createFrame();
+        $sources = $this->threeSources();
+        $sources[1]['forced'] = true;
+
+        $this->withHeaders($this->authHeaders())->withBodyFormat('json')
+            ->post($this->sourcesEndpoint($frameId), ['filename' => 'test.fits', 'sources' => $sources])
+            ->assertStatus(201);
+
+        $result = $this->withHeaders($this->authHeaders())->get($this->sourcesEndpoint($frameId));
+        $result->assertStatus(200);
+        $forcedByMag = [];
+        foreach (json_decode($result->getJSON(), true)['data'] as $row) {
+            $forcedByMag[sprintf('%.2f', $row['mag'])] = $row['forced'];
+        }
+        ksort($forcedByMag);
+
+        $this->assertSame(['13.80' => false, '14.23' => false, '15.10' => true], $forcedByMag);
+    }
+
     public function testEmptySourcesArrayReturns201WithCountZero(): void
     {
         $frameId = $this->createFrame();

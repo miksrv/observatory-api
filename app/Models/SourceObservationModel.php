@@ -42,6 +42,7 @@ class SourceObservationModel extends BaseModel
         'saturated',
         'near_edge',
         'from_subtraction',
+        'forced',
         'obs_time',
     ];
 

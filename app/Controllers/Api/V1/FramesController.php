@@ -1135,6 +1135,7 @@ class FramesController extends BaseApiController
                 'saturated'        => (bool) ($obs['saturated'] ?? false),
                 'near_edge'        => (bool) ($obs['near_edge'] ?? false),
                 'from_subtraction' => (bool) ($obs['from_subtraction'] ?? false),
+                'forced'           => (bool) ($obs['forced'] ?? false),
                 // Defensive: source_observations.source_id has a FK to sources, so $source
                 // should never actually be null — falls back to nulls rather than skipping the
                 // observation entirely if it somehow is.

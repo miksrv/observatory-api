@@ -531,6 +531,8 @@ final class FrameSourcesSaver
             'saturated'        => ! empty($source['saturated']) ? 1 : 0,
             'near_edge'        => ! empty($source['near_edge']) ? 1 : 0,
             'from_subtraction' => ! empty($source['from_subtraction']) ? 1 : 0,
+            // Forced photometry at a catalog position, not a detection (pipeline 1.9.0+).
+            'forced'           => ! empty($source['forced']) ? 1 : 0,
             'obs_time'         => $this->obsTime,
         ];
     }
