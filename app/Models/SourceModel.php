@@ -198,6 +198,28 @@ class SourceModel extends BaseModel
     }
 
     /**
+     * Recompute observation_count/first_observed_at/last_observed_at from `source_observations`
+     * for these sources, set-wise (one UPDATE per chunk, read on idx_srcobs_lightcurve). A source
+     * with no observation left is not touched: purge it with purgeOrphaned() first.
+     *
+     * @param string[] $sourceIds
+     */
+    public function recomputeObservationStats(array $sourceIds): void
+    {
+        foreach (array_chunk(array_values(array_unique($sourceIds)), self::BULK_CHUNK) as $chunk) {
+            $in = implode(', ', array_map(fn (string $id): string => $this->db->escape($id), $chunk));
+
+            $this->db->query(
+                'UPDATE sources s JOIN ('
+                . ' SELECT source_id, COUNT(*) AS cnt, MIN(obs_time) AS first_t, MAX(obs_time) AS last_t'
+                . " FROM source_observations WHERE source_id IN ({$in}) GROUP BY source_id"
+                . ') o ON o.source_id = s.id'
+                . ' SET s.observation_count = o.cnt, s.first_observed_at = o.first_t, s.last_observed_at = o.last_t'
+            );
+        }
+    }
+
+    /**
      * Positional dedup fallback for sources with no catalog identity at
      * all (catalog_name/catalog_id both null) — position is the only
      * signal available for those. Delegates to SourceObservationModel

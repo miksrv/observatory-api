@@ -483,19 +483,26 @@ whatever it does not confirm, leftovers included.
       "catalog_mag": 14.15,
       "object_type": "STAR",
       "saturated": false,
-      "from_subtraction": false
+      "near_edge": false,
+      "from_subtraction": false,
+      "forced": false
     }
   ]
 }
 ```
 </details>
 
-`sources[].saturated` and `sources[].from_subtraction` (both optional, default `false`) mirror
+`sources[].saturated`, `sources[].near_edge` and `sources[].from_subtraction` (optional, default `false`) mirror
 observatory-pipeline's own transient per-source flags (`astrometry.py`'s `saturated`,
 `subtraction.py`'s `_from_subtraction`) into `source_observations`, so a later, standalone
 `DETECT_ANOMALIES` task can reconstruct `anomaly_detector.py`'s saturated-suppression and
 subtraction-coverage-bypass rules for this observation from stored data alone — see
 `GET /frames/{id}/sources` below.
+
+`sources[].forced` (optional, default `false`): the row is forced photometry at a catalog
+position (`forced_photometry.py`), not a detection. Stored in `source_observations.forced` since
+API 1.9.0; older rows are `false` (`php spark observations:purge-forced` removes the old forced
+Gaia rows that have no magnitude).
 
 **Response `201 Created`:**
 ```json
